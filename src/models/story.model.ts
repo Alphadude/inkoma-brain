@@ -207,6 +207,19 @@ const storySchema = new Schema<IStory>(
     publishedAt: {
       type: Date,
     },
+    lastActivityAt: {
+      type: Date,
+    },
+    featured: {
+      type: Boolean,
+      default: false,
+    },
+    featuredAt: {
+      type: Date,
+    },
+    featuredBy: {
+      type: String,
+    },
   },
   { timestamps: true }
 );

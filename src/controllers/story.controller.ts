@@ -108,11 +108,26 @@ export const getTraditions = asyncHandler(async (_req: Request, res: Response): 
 /**
  * GET /api/v1/stories/feed/home
  * Get curated home page landing feed with personalized categories for authenticated users.
+ * Always responds 200 — falls back to an empty feed payload on failure (never 500).
  */
 export const getHomeFeed = asyncHandler(async (req: Request, res: Response): Promise<void> => {
   const userId = req.user?._id?.toString();
-  const feed = await storyService.getHomeFeed(userId);
-  res.status(200).json(new ApiResponse(200, feed, 'Home feed fetched successfully'));
+  try {
+    const feed = await storyService.getHomeFeed(userId);
+    res.status(200).json(new ApiResponse(200, feed, 'Home feed fetched successfully'));
+  } catch (err) {
+    // Fallback: never let feed failures bubble up as 500s
+    console.error('Home feed fetch failed:', (err as Error).message);
+    res.status(200).json(
+      new ApiResponse(200, {
+        featured: [],
+        recommended: [],
+        newReleases: [],
+        recentlyUpdated: [],
+        topAuthors: [],
+      }, 'Home feed unavailable — returned empty sections')
+    );
+  }
 });
 
 /**

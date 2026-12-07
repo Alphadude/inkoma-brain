@@ -2,6 +2,10 @@ import { Types } from 'mongoose';
 import Story from '../models/story.model';
 import User from '../models/user.model';
 import ApiError from '../utils/ApiError';
+import logger from '../utils/logger';
+import { publishEvent } from './outbox.service';
+import { getUserRecommendations } from './recommendation.service';
+import { STORY_PUBLISHED, STORY_UPDATED, STORY_UNPUBLISHED, STORY_DELETED, CHAPTER_PUBLISHED } from '../events/types';
 import {
   CreateStoryInput,
   UpdateStoryInput,
@@ -89,6 +93,14 @@ export const createStory = async (
     authorBio: data.authorBio || undefined,
     chapters,
   });
+
+  if (data.status === 'ongoing' || data.status === 'completed') {
+    await publishEvent(STORY_PUBLISHED, {
+      storyId: story._id.toString(),
+      title: story.title,
+      status: story.status,
+    });
+  }
 
   return story;
 };
@@ -260,8 +272,51 @@ export const updateStory = async (
     }));
   }
 
+  // Detect status transitions to emit the right events
+  const previousStatus = story.status ? story.status.toString() : undefined;
+  const nextStatus: string = data.status || story.status || 'draft';
+  const willBePublished = nextStatus === 'ongoing' || nextStatus === 'completed';
+  const becamePublished = !previousStatus || previousStatus === 'draft';
+  const unpublishing = previousStatus === 'published' || previousStatus === 'completed';
+
   Object.assign(story, data);
   await story.save();
+
+  if (becamePublished && willBePublished) {
+    await publishEvent(STORY_PUBLISHED, {
+      storyId: story._id.toString(),
+      title: story.title,
+      status: story.status,
+    });
+  }
+
+  if (unpublishing && !willBePublished) {
+    await publishEvent(STORY_UNPUBLISHED, {
+      storyId: story._id.toString(),
+      title: story.title,
+      status: story.status,
+    });
+  }
+
+  // If chapters were included and any is now published, emit chapter events
+  if (data.chapters) {
+    for (const ch of data.chapters) {
+      if (ch.status === 'published') {
+        await publishEvent(CHAPTER_PUBLISHED, {
+          storyId: story._id.toString(),
+          chapterId: (ch as any)._id?.toString(),
+          chapterNumber: ch.chapterNumber,
+        });
+        break;
+      }
+    }
+  }
+
+  await publishEvent(STORY_UPDATED, {
+    storyId: story._id.toString(),
+    title: story.title,
+    status: story.status,
+  });
 
   return story;
 };
@@ -284,6 +339,11 @@ export const deleteStory = async (
   }
 
   await Story.deleteOne({ _id: story._id });
+
+  await publishEvent(STORY_DELETED, {
+    storyId: story._id.toString(),
+    status: 'deleted',
+  });
 };
 
 /**
@@ -427,6 +487,91 @@ export const getTraditionsWithCounts = async (): Promise<any[]> => {
   });
 };
 
+const PUBLISHED_FILTER: Record<string, any> = {
+  status: { $in: ['ongoing', 'completed'] },
+};
+
+/**
+ * Retrieves featured stories (editorially curated only, published only).
+ */
+export const getFeaturedStories = async (limit: number = 10): Promise<any[]> => {
+  const stories = await Story.find({
+    ...PUBLISHED_FILTER,
+    featured: true,
+  })
+    .sort({ featuredAt: -1, createdAt: -1 })
+    .limit(limit)
+    .lean();
+
+  return stories;
+};
+
+/**
+ * Retrieves recommended stories for a user.
+ * - Personalized when a userId is provided (preferred categories / tradition specialty).
+ * - Falls back to trending stories for cold start or anonymous users.
+ */
+export const getRecommendedStories = async (userId?: string, limit: number = 4): Promise<any[]> => {
+  const baseQuery: Record<string, any> = { ...PUBLISHED_FILTER };
+
+  if (userId) {
+    try {
+      const recs = await getUserRecommendations(userId, limit);
+      const recommendedIds = recs.map((r) => r.storyId);
+      if (recommendedIds.length > 0) {
+        const recommendedStories = await Story.find({
+          ...baseQuery,
+          _id: { $in: recommendedIds },
+        })
+          .sort({ likesCount: -1, readsCount: -1 })
+          .lean();
+
+        if (recommendedStories.length > 0) {
+          return recommendedStories;
+        }
+      }
+    } catch (err) {
+      // Fall through to trending fallback — never 500 on recommendation failure
+      console.error('Recommendation lookup failed:', (err as Error).message);
+    }
+  }
+
+  // Cold start fallback: trending stories
+  const trending = await Story.find(baseQuery)
+    .sort({ readsCount: -1, likesCount: -1, updatedAt: -1 })
+    .limit(limit)
+    .lean();
+
+  return trending;
+};
+
+/**
+ * Retrieves new releases (published + tagged 'New Release'), newest first.
+ */
+export const getNewReleases = async (limit: number = 6): Promise<any[]> => {
+  const stories = await Story.find({
+    ...PUBLISHED_FILTER,
+    tags: { $in: ['New Release'] },
+  })
+    .sort({ publishedAt: -1, createdAt: -1 })
+    .limit(limit)
+    .lean();
+
+  return stories;
+};
+
+/**
+ * Retrieves recently updated stories (published only), most recently active first.
+ */
+export const getRecentlyUpdated = async (limit: number = 10): Promise<any[]> => {
+  const stories = await Story.find(PUBLISHED_FILTER)
+    .sort({ lastActivityAt: -1, updatedAt: -1 })
+    .limit(limit)
+    .lean();
+
+  return stories;
+};
+
 /**
  * Retrieves aggregated feeds for the Home / Landing page.
  */
@@ -468,22 +613,15 @@ export const getHomeFeed = async (
   const [
     featured,
     recommended,
-    taggedNewReleases,
+    newReleases,
     recentlyUpdated,
     topAuthors,
     categoryForYouStories,
   ] = await Promise.all([
-    Story.find(publishedFilter).sort({ readsCount: -1, likesCount: -1 }).limit(10).lean(),
-    Story.find(publishedFilter).sort({ likesCount: -1, readsCount: -1 }).limit(4).lean(),
-    // Primary query: stories tagged with 'New Release'
-    Story.find({
-      ...publishedFilter,
-      tags: { $in: ['New Release'] },
-    })
-      .sort({ publishedAt: -1, createdAt: -1 })
-      .limit(6)
-      .lean(),
-    Story.find(publishedFilter).sort({ updatedAt: -1 }).limit(4).lean(),
+    getFeaturedStories(10),
+    getRecommendedStories(userId, 4),
+    getNewReleases(6),
+    getRecentlyUpdated(4),
     User.find()
       .select('name username penName avatarUrl traditionSpecialty followers followersCount')
       .sort({ followersCount: -1, createdAt: -1 })
@@ -496,13 +634,9 @@ export const getHomeFeed = async (
   ]);
 
   // If fewer than 4 stories carried the 'New Release' tag, backfill with newest published
-  let newReleases = taggedNewReleases;
-  if (newReleases.length < 4) {
-    newReleases = await Story.find(publishedFilter)
-      .sort({ createdAt: -1 })
-      .limit(4)
-      .lean();
-  }
+  const releases = newReleases.length < 4
+    ? await Story.find(publishedFilter).sort({ createdAt: -1 }).limit(4).lean()
+    : newReleases;
 
   const formatStory = (s: any) => ({
     id: s._id.toString(),
@@ -538,10 +672,14 @@ export const getHomeFeed = async (
     followersCount: a.followersCount || (a.followers || []).length,
   });
 
+  logger.info(
+    `Home feed served — featured: ${featured.length}, recommended: ${recommended.length}, newReleases: ${releases.length}, recentlyUpdated: ${recentlyUpdated.length}, topAuthors: ${topAuthors.length}`
+  );
+
   return {
     featured: featured.map(formatStory),
     recommended: recommended.map(formatStory),
-    newReleases: newReleases.map(formatStory),
+    newReleases: releases.map(formatStory),
     categoryForYou: {
       categoryName: preferredCategoryName,
       stories: categoryForYouStories.map(formatStory),

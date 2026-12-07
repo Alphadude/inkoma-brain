@@ -59,6 +59,10 @@ export interface IStory extends Document {
   publishedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
+  lastActivityAt?: Date;
+  featured?: boolean;
+  featuredAt?: Date;
+  featuredBy?: string;
 }
 
 export interface CreateChapterInput {

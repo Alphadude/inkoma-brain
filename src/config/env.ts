@@ -27,6 +27,7 @@ interface EnvConfig {
   port: number;
   nodeEnv: string;
   mongoUri: string;
+  redisUrl?: string;
   jwtSecret: string;
   jwtExpiresIn: string;
   bcryptRounds: number;
@@ -53,6 +54,7 @@ const env: EnvConfig = {
   port: parseInt(process.env.PORT as string, 10) || 5000,
   nodeEnv: process.env.NODE_ENV as string,
   mongoUri: process.env.MONGO_URI as string,
+  redisUrl: process.env.REDIS_URL,
   jwtSecret: process.env.JWT_SECRET as string,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN as string,
   bcryptRounds: parseInt(process.env.BCRYPT_ROUNDS as string, 10) || 12,

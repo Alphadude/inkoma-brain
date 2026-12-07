@@ -6,6 +6,7 @@ import notificationRoutes from './notification.routes';
 import discussionRoutes from './discussion.routes';
 import supportRoutes from './support.routes';
 import helpRoutes from './help.routes';
+import sectionsRoutes from './sections.routes';
 
 const router = Router();
 
@@ -17,5 +18,6 @@ router.use('/community', discussionRoutes);
 router.use('/support', supportRoutes);
 router.use('/donations', supportRoutes);
 router.use('/help', helpRoutes);
+router.use('/sections', sectionsRoutes);
 
 export default router;
