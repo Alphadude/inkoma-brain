@@ -11,6 +11,7 @@ import { limiter } from './middlewares/rateLimiter';
 import routes from './routes/index';
 import errorMiddleware from './middlewares/error.middleware';
 import logger from './utils/logger';
+import cacheService from './services/cache.service';
 
 const app: Application = express();
 
@@ -53,7 +54,11 @@ if (process.env.NODE_ENV !== 'test') {
 
 // ── Health check ──────────────────────────────────────────────────────────
 app.get('/health', (_req: Request, res: Response) => {
-  res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.status(200).json({
+    status: 'ok',
+    cache: cacheService.status(),
+    timestamp: new Date().toISOString(),
+  });
 });
 
 // ── API routes ────────────────────────────────────────────────────────────

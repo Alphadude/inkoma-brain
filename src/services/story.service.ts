@@ -3,6 +3,7 @@ import Story from '../models/story.model';
 import User from '../models/user.model';
 import ApiError from '../utils/ApiError';
 import logger from '../utils/logger';
+import cacheService from './cache.service';
 import { publishEvent } from './outbox.service';
 import { getUserRecommendations } from './recommendation.service';
 import { STORY_PUBLISHED, STORY_UPDATED, STORY_UNPUBLISHED, STORY_DELETED, CHAPTER_PUBLISHED } from '../events/types';
@@ -491,6 +492,76 @@ const PUBLISHED_FILTER: Record<string, any> = {
   status: { $in: ['ongoing', 'completed'] },
 };
 
+// Feed section cache keys (Redis sorted sets) + TTL
+const NEW_RELEASES_CACHE_KEY = 'feed:new_releases';
+const RECENTLY_UPDATED_CACHE_KEY = 'feed:recently_updated';
+const SECTION_CACHE_TTL_SECONDS = 15 * 60;
+
+/**
+ * Reads cached story ids (descending score) for a feed section.
+ * Members are stored as `<storyId>:<eventType>`, so ids are deduped while
+ * preserving score order. Returns an empty array on any cache failure.
+ */
+const readCachedStoryIds = async (key: string, limit: number): Promise<string[]> => {
+  try {
+    const entries = await cacheService.getSortedSet(key, 0, Math.max(limit * 4, limit) - 1);
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const entry of entries) {
+      const id = entry.value.split(':')[0];
+      if (!Types.ObjectId.isValid(id) || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+      if (ids.length >= limit) break;
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Rehydrates cached story ids into full story documents (order preserved).
+ * Returns [] when the cache cannot satisfy the full limit.
+ */
+const hydrateCachedStories = async (
+  key: string,
+  limit: number,
+  extraFilter: Record<string, any> = {}
+): Promise<any[]> => {
+  const ids = await readCachedStoryIds(key, limit);
+  if (ids.length < limit) return [];
+
+  const stories = await Story.find({
+    ...PUBLISHED_FILTER,
+    ...extraFilter,
+    _id: { $in: ids },
+  }).lean();
+
+  const byId = new Map(stories.map((s) => [String(s._id), s]));
+  const ordered = ids.map((id) => byId.get(id)).filter(Boolean) as any[];
+  return ordered.length === limit ? ordered : [];
+};
+
+/**
+ * Primes a section cache from DB results. Cache failures are ignored.
+ */
+const primeSectionCache = async (
+  key: string,
+  stories: any[],
+  scoreOf: (story: any) => number
+): Promise<void> => {
+  if (stories.length === 0) return;
+  try {
+    await Promise.all(
+      stories.map((s) => cacheService.addToSortedSet(key, scoreOf(s), String(s._id)))
+    );
+    await cacheService.expire(key, SECTION_CACHE_TTL_SECONDS);
+  } catch {
+    // Cache priming is best-effort
+  }
+};
+
 /**
  * Retrieves featured stories (editorially curated only, published only).
  */
@@ -549,6 +620,13 @@ export const getRecommendedStories = async (userId?: string, limit: number = 4):
  * Retrieves new releases (published + tagged 'New Release'), newest first.
  */
 export const getNewReleases = async (limit: number = 6): Promise<any[]> => {
+  // Read-through hydration: use cache when it can fully satisfy the limit.
+  const cached = await hydrateCachedStories(NEW_RELEASES_CACHE_KEY, limit);
+  if (cached.length > 0) {
+    logger.debug(`[FeedCache] new-releases served from cache (${limit})`);
+    return cached;
+  }
+
   const stories = await Story.find({
     ...PUBLISHED_FILTER,
     tags: { $in: ['New Release'] },
@@ -557,6 +635,10 @@ export const getNewReleases = async (limit: number = 6): Promise<any[]> => {
     .limit(limit)
     .lean();
 
+  await primeSectionCache(NEW_RELEASES_CACHE_KEY, stories, (s) =>
+    new Date(s.publishedAt || s.createdAt || 0).getTime()
+  );
+
   return stories;
 };
 
@@ -564,10 +646,21 @@ export const getNewReleases = async (limit: number = 6): Promise<any[]> => {
  * Retrieves recently updated stories (published only), most recently active first.
  */
 export const getRecentlyUpdated = async (limit: number = 10): Promise<any[]> => {
+  // Read-through hydration: use cache when it can fully satisfy the limit.
+  const cached = await hydrateCachedStories(RECENTLY_UPDATED_CACHE_KEY, limit);
+  if (cached.length > 0) {
+    logger.debug(`[FeedCache] recently-updated served from cache (${limit})`);
+    return cached;
+  }
+
   const stories = await Story.find(PUBLISHED_FILTER)
     .sort({ lastActivityAt: -1, updatedAt: -1 })
     .limit(limit)
     .lean();
+
+  await primeSectionCache(RECENTLY_UPDATED_CACHE_KEY, stories, (s) =>
+    new Date(s.lastActivityAt || s.updatedAt || s.createdAt || 0).getTime()
+  );
 
   return stories;
 };
