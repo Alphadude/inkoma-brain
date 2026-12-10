@@ -4,9 +4,10 @@ dotenv.config();
 // Load and validate environment variables first
 import './config/env';
 
+import mongoose from 'mongoose';
 import app from './app';
 import connectDB from './config/db';
-import getRedisClient from './config/redis';
+import getRedisClient, { closeRedisClient } from './config/redis';
 import { processPendingEvents } from './services/outbox.service';
 import { runNightlyRecommendationBatch } from './services/recommendation.service';
 import logger from './utils/logger';
@@ -17,18 +18,20 @@ const RECOMMENDATION_BATCH_INTERVAL_MS = 24 * 60 * 60 * 1000; // nightly
 
 // ── Outbox worker ─────────────────────────────────────────────────────────
 const startOutboxWorker = (): NodeJS.Timeout => {
-  return setInterval(async () => {
+  const timer = setInterval(async () => {
     try {
       await processPendingEvents();
     } catch (err) {
       logger.error('Outbox worker failed:', (err as Error).message);
     }
   }, OUTBOX_INTERVAL_MS);
+  timer.unref();
+  return timer;
 };
 
 // ── Nightly recommendation batch ───────────────────────────────────────────
 const startRecommendationBatch = (): NodeJS.Timeout => {
-  return setInterval(async () => {
+  const timer = setInterval(async () => {
     try {
       const processed = await runNightlyRecommendationBatch();
       logger.info(`Recommendation batch completed: ${processed} users processed`);
@@ -36,6 +39,8 @@ const startRecommendationBatch = (): NodeJS.Timeout => {
       logger.error('Recommendation batch failed:', (err as Error).message);
     }
   }, RECOMMENDATION_BATCH_INTERVAL_MS);
+  timer.unref();
+  return timer;
 };
 
 // ── Boot sequence ──────────────────────────────────────────────────────────
@@ -53,24 +58,44 @@ const startRecommendationBatch = (): NodeJS.Timeout => {
     logger.info(`🚀  Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
   });
 
-  startOutboxWorker();
-  startRecommendationBatch();
+  const outboxTimer = startOutboxWorker();
+  const recommendationTimer = startRecommendationBatch();
 
   // ── Graceful shutdown ────────────────────────────────────────────────────
-  const shutdown = (signal: string) => {
+  let isShuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+
     logger.info(`${signal} received — shutting down gracefully`);
-    server.close(() => {
+    clearInterval(outboxTimer);
+    clearInterval(recommendationTimer);
+
+    const forceTimer = setTimeout(() => {
+      logger.error('Forced shutdown after timeout');
+      process.exit(1);
+    }, 10000);
+    forceTimer.unref();
+
+    server.close(async () => {
       logger.info('HTTP server closed');
+      try {
+        await closeRedisClient();
+        await mongoose.connection.close();
+        logger.info('Database and cache connections closed');
+      } catch (err) {
+        logger.error('Error closing connections during shutdown:', (err as Error).message);
+      }
       process.exit(0);
     });
   };
 
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
 
   // ── Unhandled promise rejections ─────────────────────────────────────────
   process.on('unhandledRejection', (reason: unknown) => {
     logger.error('Unhandled Rejection:', reason);
-    server.close(() => process.exit(1));
+    void shutdown('unhandledRejection');
   });
 })();

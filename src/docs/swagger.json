@@ -2819,6 +2819,130 @@
           }
         }
       }
+    },
+    "/sections/featured": {
+      "get": {
+        "tags": [
+          "Sections"
+        ],
+        "summary": "Get editorially featured stories",
+        "description": "Returns published stories curated as featured, served with read-through Redis/in-memory caching.",
+        "responses": {
+          "200": {
+            "description": "Featured stories fetched successfully"
+          }
+        }
+      }
+    },
+    "/sections/recommended": {
+      "get": {
+        "tags": [
+          "Sections"
+        ],
+        "summary": "Get personalized recommended stories",
+        "description": "Returns personalized recommendations for authenticated users or trending stories for anonymous users.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recommended stories fetched successfully"
+          }
+        }
+      }
+    },
+    "/sections/new-releases": {
+      "get": {
+        "tags": [
+          "Sections"
+        ],
+        "summary": "Get new release stories",
+        "description": "Returns published stories tagged with \"New Release\", served via read-through cache.",
+        "responses": {
+          "200": {
+            "description": "New releases fetched successfully"
+          }
+        }
+      }
+    },
+    "/sections/recently-updated": {
+      "get": {
+        "tags": [
+          "Sections"
+        ],
+        "summary": "Get recently updated stories",
+        "description": "Returns recently updated published stories, served via read-through cache.",
+        "responses": {
+          "200": {
+            "description": "Recently updated stories fetched successfully"
+          }
+        }
+      }
+    },
+    "/sections/{storyId}/featured": {
+      "put": {
+        "tags": [
+          "Sections"
+        ],
+        "summary": "Toggle story featured status (Admin)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "storyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "featured"
+                ],
+                "properties": {
+                  "featured": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Featured status updated"
+          }
+        }
+      }
+    },
+    "/support/webhooks/paystack": {
+      "post": {
+        "tags": [
+          "Support"
+        ],
+        "summary": "Paystack payment webhook listener",
+        "description": "Receives signed Paystack transaction webhooks (charge.success) verified via x-paystack-signature.",
+        "responses": {
+          "200": {
+            "description": "Webhook processed"
+          },
+          "401": {
+            "description": "Invalid or missing webhook signature"
+          }
+        }
+      }
     }
   },
   "components": {

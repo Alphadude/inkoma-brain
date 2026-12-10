@@ -1,6 +1,8 @@
+import crypto from 'crypto';
 import { Types } from 'mongoose';
-import Donation from '../models/donation.model';
+import Donation, { IDonation } from '../models/donation.model';
 import User from '../models/user.model';
+import env from '../config/env';
 import ApiError from '../utils/ApiError';
 import { createNotification } from './notification.service';
 
@@ -125,11 +127,45 @@ export const initializeDonation = async (
     author: input.authorId ? new Types.ObjectId(input.authorId) : undefined,
   });
 
-  // Paystack checkout URL or platform simulated checkout callback
-  const paystackPublicKey = process.env.PAYSTACK_PUBLIC_KEY;
-  const authorizationUrl = paystackPublicKey
-    ? `https://checkout.paystack.com/${reference}`
-    : `https://inkoma.netlify.app/support?status=success&reference=${reference}`;
+  const paystackSecretKey = env.paystack.secretKey;
+  if (paymentMethod === 'paystack' && !paystackSecretKey && env.nodeEnv === 'production') {
+    throw new ApiError(503, 'Paystack gateway is not configured in this environment');
+  }
+
+  let authorizationUrl = `${env.frontendUrl}/support?status=success&reference=${reference}`;
+
+  if (paymentMethod === 'paystack' && paystackSecretKey) {
+    try {
+      const response = await fetch('https://api.paystack.co/transaction/initialize', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${paystackSecretKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: input.email.toLowerCase(),
+          amount: Math.round(input.amount * 100), // Paystack expects amount in minor currency units
+          currency,
+          reference,
+          callback_url: `${env.frontendUrl}/support?reference=${encodeURIComponent(reference)}`,
+          metadata: {
+            targetType,
+            authorId: input.authorId || null,
+            donorName,
+          },
+        }),
+      });
+
+      const data: any = await response.json();
+      if (!response.ok || !data?.status || !data?.data?.authorization_url) {
+        throw new ApiError(502, data?.message || 'Unable to initialize Paystack transaction');
+      }
+      authorizationUrl = data.data.authorization_url;
+    } catch (err: any) {
+      if (err instanceof ApiError) throw err;
+      throw new ApiError(502, `Payment gateway initialization error: ${err.message}`);
+    }
+  }
 
   return {
     reference,
@@ -140,15 +176,9 @@ export const initializeDonation = async (
 };
 
 /**
- * Verifies a donation / support payment.
+ * Marks a donation as verified/successful idempotently and dispatches tip notifications.
  */
-export const verifyDonation = async (reference: string): Promise<any> => {
-  const donation = await Donation.findOne({ reference });
-  if (!donation) {
-    throw new ApiError(404, 'Donation reference not found');
-  }
-
-  // Idempotent: already verified
+const markDonationSuccess = async (donation: IDonation): Promise<any> => {
   if (donation.status === 'success') {
     return {
       reference: donation.reference,
@@ -158,28 +188,6 @@ export const verifyDonation = async (reference: string): Promise<any> => {
       donorName: donation.donorName,
       message: 'Donation has already been verified.',
     };
-  }
-
-  // Verify against Paystack gateway if secret key is present
-  const paystackSecretKey = process.env.PAYSTACK_SECRET_KEY;
-  if (paystackSecretKey) {
-    try {
-      const response = await fetch(
-        `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
-        {
-          headers: {
-            Authorization: `Bearer ${paystackSecretKey}`,
-          },
-        }
-      );
-      const data: any = await response.json();
-      if (!data.status || data.data?.status !== 'success') {
-        throw new ApiError(400, 'Payment could not be verified by payment gateway');
-      }
-    } catch (err: any) {
-      if (err instanceof ApiError) throw err;
-      throw new ApiError(502, `Payment gateway communication error: ${err.message}`);
-    }
   }
 
   donation.status = 'success';
@@ -207,6 +215,93 @@ export const verifyDonation = async (reference: string): Promise<any> => {
     donorName: donation.donorName,
     message: 'Donation verified successfully. Thank you for preserving oral lore!',
   };
+};
+
+/**
+ * Verifies a donation / support payment.
+ */
+export const verifyDonation = async (reference: string): Promise<any> => {
+  const donation = await Donation.findOne({ reference });
+  if (!donation) {
+    throw new ApiError(404, 'Donation reference not found');
+  }
+
+  // Idempotent: already verified
+  if (donation.status === 'success') {
+    return markDonationSuccess(donation);
+  }
+
+  const paystackSecretKey = env.paystack.secretKey;
+  if (donation.paymentMethod === 'paystack' && !paystackSecretKey && env.nodeEnv === 'production') {
+    throw new ApiError(503, 'Paystack gateway secret is not configured in production');
+  }
+
+  // Verify against Paystack gateway if secret key is present
+  if (paystackSecretKey) {
+    try {
+      const response = await fetch(
+        `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${paystackSecretKey}`,
+          },
+        }
+      );
+      const data: any = await response.json();
+      if (!data?.status || data.data?.status !== 'success') {
+        throw new ApiError(400, 'Payment could not be verified by payment gateway');
+      }
+
+      const expectedMinorAmount = Math.round(donation.amount * 100);
+      const paidAmount = Number(data.data?.amount || 0);
+      const paidCurrency = String(data.data?.currency || '').toUpperCase();
+
+      if (paidAmount < expectedMinorAmount || (paidCurrency && paidCurrency !== donation.currency)) {
+        throw new ApiError(400, 'Verified payment amount or currency does not match donation record');
+      }
+    } catch (err: any) {
+      if (err instanceof ApiError) throw err;
+      throw new ApiError(502, `Payment gateway communication error: ${err.message}`);
+    }
+  }
+
+  return markDonationSuccess(donation);
+};
+
+/**
+ * Processes Paystack webhook events (`charge.success`) with HMAC SHA-512 verification.
+ */
+export const handlePaystackWebhook = async (
+  rawBody: Buffer | string,
+  signature: string | undefined,
+  eventPayload: any
+): Promise<{ received: boolean }> => {
+  const secretKey = env.paystack.secretKey;
+  if (!secretKey) {
+    throw new ApiError(503, 'Paystack webhook secret is not configured');
+  }
+  if (!signature) {
+    throw new ApiError(401, 'Missing Paystack signature header');
+  }
+
+  const expectedHash = crypto.createHmac('sha512', secretKey).update(rawBody).digest('hex');
+  if (expectedHash.length !== signature.length || !crypto.timingSafeEqual(Buffer.from(expectedHash), Buffer.from(signature))) {
+    throw new ApiError(401, 'Invalid Paystack webhook signature');
+  }
+
+  if (eventPayload?.event === 'charge.success' && eventPayload?.data?.reference) {
+    const donation = await Donation.findOne({ reference: eventPayload.data.reference });
+    if (donation && donation.status !== 'success') {
+      const expectedMinorAmount = Math.round(donation.amount * 100);
+      const paidAmount = Number(eventPayload.data.amount || 0);
+      const paidCurrency = String(eventPayload.data.currency || '').toUpperCase();
+      if (paidAmount >= expectedMinorAmount && (!paidCurrency || paidCurrency === donation.currency)) {
+        await markDonationSuccess(donation);
+      }
+    }
+  }
+
+  return { received: true };
 };
 
 /**

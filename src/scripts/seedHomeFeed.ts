@@ -1,7 +1,9 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
+import mongoose from 'mongoose';
 import '../config/env';
+import connectDB from '../config/db';
 import logger from '../utils/logger';
 import Story from '../models/story.model';
 import User from '../models/user.model';
@@ -15,6 +17,8 @@ const SEED_FEATURED_COUNT = 5;
  * - Logs new-release and recommendation pool summaries.
  */
 const runSeed = async (): Promise<void> => {
+  await connectDB();
+
   const admin = await User.findOne({ role: 'admin' }).lean();
   const featuredBy = admin?._id?.toString() || undefined;
 
@@ -44,7 +48,11 @@ const runSeed = async (): Promise<void> => {
 
   logger.info(`Seed complete — featured: ${featuredIds.length}, newReleases: ${newReleases.length}`);
 
+  await mongoose.connection.close();
   process.exit(0);
 };
 
-runSeed();
+runSeed().catch((err) => {
+  logger.error('Seed script failed:', err);
+  process.exit(1);
+});

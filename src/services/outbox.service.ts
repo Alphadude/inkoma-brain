@@ -6,6 +6,7 @@ import logger from '../utils/logger';
 
 const PROCESS_BATCH_SIZE = 10;
 const MAX_ATTEMPTS = 5;
+const LOCK_LEASE_MS = 60 * 1000;
 
 /**
  * Publishes an event into the outbox (durable, retryable).
@@ -24,20 +25,31 @@ export const publishEvent = async (
 };
 
 /**
- * Worker: claims pending outbox events and dispatches them to handlers.
- * Idempotent per event (processed flag + unique eventId).
+ * Worker: atomically claims pending outbox events and dispatches them to handlers.
+ * Safe across multiple concurrent worker instances using a lease lock on `lockedAt`.
  */
 export const processPendingEvents = async (): Promise<void> => {
-  const pending = await Outbox.find({ processed: false })
-    .sort({ createdAt: 1 })
-    .limit(PROCESS_BATCH_SIZE);
+  for (let i = 0; i < PROCESS_BATCH_SIZE; i++) {
+    const now = new Date();
+    const staleBefore = new Date(now.getTime() - LOCK_LEASE_MS);
 
-  for (const entry of pending) {
+    const entry = await Outbox.findOneAndUpdate(
+      {
+        processed: false,
+        $or: [{ lockedAt: null }, { lockedAt: { $exists: false } }, { lockedAt: { $lt: staleBefore } }],
+      },
+      { $set: { lockedAt: now } },
+      { sort: { createdAt: 1 }, new: true }
+    );
+
+    if (!entry) break;
+
     const handler = getStoryEventHandler(entry.type);
 
     if (!handler) {
       entry.processed = true;
       entry.processedAt = new Date();
+      entry.lockedAt = null;
       await entry.save();
       continue;
     }
@@ -46,11 +58,13 @@ export const processPendingEvents = async (): Promise<void> => {
       await handler(entry.payload);
       entry.processed = true;
       entry.processedAt = new Date();
+      entry.lockedAt = null;
       entry.attempts = (entry.attempts || 0) + 1;
       await entry.save();
       logger.info(`Event processed successfully: ${entry.type}`);
     } catch (err) {
       entry.attempts = (entry.attempts || 0) + 1;
+      entry.lockedAt = null;
       if (entry.attempts >= MAX_ATTEMPTS) {
         entry.processed = true;
         entry.processedAt = new Date();

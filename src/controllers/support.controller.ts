@@ -39,3 +39,14 @@ export const getMyDonations = asyncHandler(async (req: Request, res: Response): 
   const donations = await supportService.getUserDonations(req.user!._id.toString());
   res.status(200).json(new ApiResponse(200, { donations }, 'User donations fetched successfully'));
 });
+
+/**
+ * POST /api/v1/support/webhooks/paystack
+ * Handles Paystack asynchronous payment webhook notifications.
+ */
+export const paystackWebhook = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const signature = req.headers['x-paystack-signature'] as string | undefined;
+  const rawBody = (req as Request & { rawBody?: Buffer }).rawBody || JSON.stringify(req.body);
+  const result = await supportService.handlePaystackWebhook(rawBody, signature, req.body);
+  res.status(200).json(new ApiResponse(200, result, 'Webhook processed'));
+});

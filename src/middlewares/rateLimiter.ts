@@ -1,12 +1,12 @@
 import rateLimit from 'express-rate-limit';
 
 /**
- * General limiter — 100 requests per 15 minutes per IP.
+ * General limiter — 300 requests per 15 minutes per IP.
  * Applied globally in app.ts.
  */
 export const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: 300,
   standardHeaders: true,
   legacyHeaders: false,
   validate: { xForwardedForHeader: false },
@@ -18,18 +18,18 @@ export const limiter = rateLimit({
 });
 
 /**
- * Strict limiter for auth routes — 10 attempts per 15 minutes per IP.
- * Protects against brute-force login attacks.
+ * Strict limiter for auth routes — 25 attempts per 15 minutes per IP.
+ * Protects against brute-force login attacks without blocking multi-step onboarding.
  */
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: 25,
   standardHeaders: true,
   legacyHeaders: false,
   validate: { xForwardedForHeader: false },
   message: {
     success: false,
     statusCode: 429,
-    message: 'Too many login attempts from this IP, please try again after 15 minutes.',
+    message: 'Too many auth attempts from this IP, please try again after 15 minutes.',
   },
 });

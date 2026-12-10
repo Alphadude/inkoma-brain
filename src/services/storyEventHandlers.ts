@@ -32,7 +32,13 @@ export const handleStoryPublished = async (payload: any): Promise<void> => {
   await story.save({ validateBeforeSave: false });
 
   const score = story.publishedAt ? new Date(story.publishedAt).getTime() : Date.now();
-  await cacheService.addToSortedSet(NEW_RELEASES_KEY, score, `${story._id}:${STORY_PUBLISHED}`);
+  if (story.tags?.includes('New Release')) {
+    await cacheService.addToSortedSet(NEW_RELEASES_KEY, score, `${story._id}:${STORY_PUBLISHED}`);
+  }
+  await cacheService.addToSortedSet(RECENTLY_UPDATED_KEY, score, `${story._id}:${STORY_PUBLISHED}`);
+  if (story.featured) {
+    await cacheService.del(FEATURED_KEY);
+  }
 };
 
 export const handleChapterPublished = async (payload: any): Promise<void> => {
@@ -47,7 +53,9 @@ export const handleChapterPublished = async (payload: any): Promise<void> => {
 
   const score = story.lastActivityAt.getTime();
   await cacheService.addToSortedSet(RECENTLY_UPDATED_KEY, score, `${story._id}:${CHAPTER_PUBLISHED}`);
-  await cacheService.addToSortedSet(NEW_RELEASES_KEY, score, `${story._id}:${CHAPTER_PUBLISHED}`);
+  if (story.tags?.includes('New Release')) {
+    await cacheService.addToSortedSet(NEW_RELEASES_KEY, score, `${story._id}:${CHAPTER_PUBLISHED}`);
+  }
 };
 
 export const handleStoryUpdated = async (payload: any): Promise<void> => {
@@ -55,6 +63,8 @@ export const handleStoryUpdated = async (payload: any): Promise<void> => {
   if (!story) {
     return;
   }
+
+  await cacheService.del(FEATURED_KEY);
 
   const lastActivityAt = story.lastActivityAt ? new Date(story.lastActivityAt).getTime() : 0;
   if (Date.now() - lastActivityAt < ONE_HOUR_MS) {

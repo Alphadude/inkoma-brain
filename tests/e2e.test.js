@@ -11,6 +11,8 @@ const Notification = require('../dist/models/notification.model').default;
 const Discussion = require('../dist/models/discussion.model').default;
 const Donation = require('../dist/models/donation.model').default;
 const SupportTicket = require('../dist/models/ticket.model').default;
+const Outbox = require('../dist/models/outbox.model').default;
+const UserRecommendation = require('../dist/models/userRecommendation.model').default;
 
 function createTestPdf() {
   const contentStream =
@@ -71,7 +73,7 @@ async function runTestSuite() {
   const authorEmail = `test_griot_${timestamp}@inkoma.test`;
   const readerEmail = `test_seeker_${timestamp}@inkoma.test`;
 
-  let authorUser, readerUser, testStory, importedStoryId, autoTaggedStory;
+  let authorUser, readerUser, testStory, importedStoryId, autoTaggedStory, largeBodyStory;
 
   try {
     authorUser = await User.create({
@@ -258,19 +260,70 @@ async function runTestSuite() {
     if (homeJson.data.categoryForYou?.categoryName !== 'Afrofuturism') {
       throw new Error(`Expected categoryForYou Afrofuturism, got: ${homeJson.data.categoryForYou?.categoryName}`);
     }
-    console.log(' [8/8] Automated New Release Tagging & Category Personalization verified.');
+    console.log(' [8/9] Automated New Release Tagging & Category Personalization verified.');
+
+    // 9. Production readiness: /health DB+cache check, /sections endpoints, >10KB story body
+    const rootUrl = `http://127.0.0.1:${port}`;
+    const resHealth = await fetch(`${rootUrl}/health`);
+    const healthJson = await resHealth.json();
+    if (resHealth.status !== 200 || healthJson.db !== 'connected' || !['redis', 'memory'].includes(healthJson.cache)) {
+      throw new Error(`Health check unexpected payload: ${JSON.stringify(healthJson)}`);
+    }
+
+    const [resSecFeat, resSecNew, resSecRecUpd, resSecRec] = await Promise.all([
+      fetch(`${baseUrl}/sections/featured`),
+      fetch(`${baseUrl}/sections/new-releases`),
+      fetch(`${baseUrl}/sections/recently-updated`),
+      fetch(`${baseUrl}/sections/recommended`, { headers: { Authorization: `Bearer ${readerToken}` } }),
+    ]);
+    for (const [label, r] of [
+      ['featured', resSecFeat],
+      ['new-releases', resSecNew],
+      ['recently-updated', resSecRecUpd],
+      ['recommended', resSecRec],
+    ]) {
+      if (r.status !== 200) {
+        throw new Error(`Section /${label} failed with status ${r.status}`);
+      }
+    }
+
+    const largeContent = 'Long ago in the sacred kingdom of Ife, the elders gathered under the iroko tree. '.repeat(350); // ~28KB > old 10kb limit
+    const resLargeStory = await fetch(`${baseUrl}/stories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authorToken}` },
+      body: JSON.stringify({
+        title: `The Great Epic ${timestamp}`,
+        synopsis: 'Testing multi-chapter manuscript body size above 10kb.',
+        mainGenre: 'Folklore & Mythology',
+        status: 'ongoing',
+        chapters: [{ title: 'Chapter 1: The Gathering', content: largeContent }],
+      }),
+    });
+    if (resLargeStory.status !== 201) {
+      throw new Error(`Large story creation failed: status ${resLargeStory.status}`);
+    }
+    const largeStoryJson = await resLargeStory.json();
+    largeBodyStory = largeStoryJson.data.story;
+    console.log(' [9/9] Health DB/cache check, Sections API, and >10KB story payload verified.');
 
     console.log('\n ALL P-STACK REFACTORS & REGRESSION TESTS PASSED! \n');
   } finally {
+    const storyIds = [testStory?._id, importedStoryId, autoTaggedStory?._id, largeBodyStory?._id]
+      .filter(Boolean)
+      .map((id) => id.toString());
     if (authorUser) await User.deleteOne({ _id: authorUser._id });
     if (readerUser) await User.deleteOne({ _id: readerUser._id });
     if (testStory) await Story.deleteOne({ _id: testStory._id });
     if (importedStoryId) await Story.deleteOne({ _id: importedStoryId });
     if (autoTaggedStory) await Story.deleteOne({ _id: autoTaggedStory._id });
+    if (largeBodyStory) await Story.deleteOne({ _id: largeBodyStory._id });
+    if (storyIds.length > 0) await Outbox.deleteMany({ 'payload.storyId': { $in: storyIds } });
     await Comment.deleteMany({ author: { $in: [authorUser?._id, readerUser?._id] } });
     await Notification.deleteMany({ recipient: { $in: [authorUser?._id, readerUser?._id] } });
     await Discussion.deleteMany({ author: { $in: [authorUser?._id, readerUser?._id] } });
     await SupportTicket.deleteMany({ email: readerEmail });
+    if (readerUser) await UserRecommendation.deleteMany({ userId: readerUser._id.toString() });
+    if (authorUser) await UserRecommendation.deleteMany({ userId: authorUser._id.toString() });
     await mongoose.disconnect();
     server.close();
   }

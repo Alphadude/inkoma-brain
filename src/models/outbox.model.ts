@@ -7,6 +7,7 @@ export interface IOutbox extends Document {
   attempts: number;
   processed: boolean;
   processedAt?: Date;
+  lockedAt?: Date | null;
 }
 
 const OUTBOX_EVENT_TYPES = [
@@ -44,6 +45,10 @@ const outboxSchema = new Schema(
       default: false,
     },
     processedAt: {
+      type: Date,
+      default: null,
+    },
+    lockedAt: {
       type: Date,
       default: null,
     },

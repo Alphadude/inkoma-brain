@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { MulterError } from 'multer';
 import ApiError from '../utils/ApiError';
 import logger from '../utils/logger';
 
@@ -25,6 +26,14 @@ const errorMiddleware = (
 
   if (err instanceof ApiError) {
     error = err;
+  } else if (err instanceof MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      error = new ApiError(413, 'Uploaded file exceeds the maximum allowed size limit');
+    } else {
+      error = new ApiError(400, err.message || 'File upload error');
+    }
+  } else if (err instanceof SyntaxError && 'body' in err) {
+    error = new ApiError(400, 'Malformed JSON payload');
   } else {
     const mongoErr = err as MongoError;
 

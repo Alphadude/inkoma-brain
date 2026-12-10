@@ -5,7 +5,8 @@ import ApiResponse from '../utils/ApiResponse';
 import ApiError from '../utils/ApiError';
 import Story from '../models/story.model';
 import { publishEvent } from '../services/outbox.service';
-import { STORY_PUBLISHED, STORY_UNPUBLISHED } from '../events/types';
+import cacheService from '../services/cache.service';
+import { STORY_UPDATED } from '../events/types';
 
 /**
  * GET /api/v1/sections/featured — Editorial featured stories (published only).
@@ -61,19 +62,12 @@ export const toggleStoryFeatured = asyncHandler(async (req: Request, res: Respon
   story.featuredBy = featured ? req.user!._id.toString() : undefined;
   await story.save({ validateBeforeSave: false });
 
-  if (featured) {
-    await publishEvent(STORY_PUBLISHED, {
-      storyId: story._id.toString(),
-      title: story.title,
-      status: story.status,
-    });
-  } else {
-    await publishEvent(STORY_UNPUBLISHED, {
-      storyId: story._id.toString(),
-      title: story.title,
-      status: story.status,
-    });
-  }
+  await cacheService.del('feed:featured');
+  await publishEvent(STORY_UPDATED, {
+    storyId: story._id.toString(),
+    title: story.title,
+    status: story.status,
+  });
 
   res.status(200).json(
     new ApiResponse(200, { story }, featured ? 'Story featured successfully' : 'Story unfeatured successfully')

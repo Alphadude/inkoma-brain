@@ -12,6 +12,7 @@ const router = Router();
 router.get('/platform-info', supportController.getPlatformInfo);
 router.post('/donations/initialize', optionalAuth, validate(initializeDonationSchema), supportController.initializeDonation);
 router.post('/donations/verify/:reference', supportController.verifyDonation);
+router.post('/webhooks/paystack', supportController.paystackWebhook);
 
 /**
  * Protected user donation history

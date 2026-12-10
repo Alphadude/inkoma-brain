@@ -48,6 +48,11 @@ interface EnvConfig {
     apiKey: string;
     smsSender: string;
   };
+  paystack: {
+    publicKey: string;
+    secretKey: string;
+  };
+  frontendUrl: string;
 }
 
 const env: EnvConfig = {
@@ -78,6 +83,11 @@ const env: EnvConfig = {
     apiKey: process.env.BREVO_API_KEY || '',
     smsSender: process.env.BREVO_SMS_SENDER || 'Inkoma',
   },
+  paystack: {
+    publicKey: process.env.PAYSTACK_PUBLIC_KEY || '',
+    secretKey: process.env.PAYSTACK_SECRET_KEY || '',
+  },
+  frontendUrl: process.env.FRONTEND_URL || 'https://inkoma.netlify.app',
 };
 
 export default env;

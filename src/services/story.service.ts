@@ -95,7 +95,7 @@ export const createStory = async (
     chapters,
   });
 
-  if (data.status === 'ongoing' || data.status === 'completed') {
+  if (story.status === 'ongoing' || story.status === 'completed') {
     await publishEvent(STORY_PUBLISHED, {
       storyId: story._id.toString(),
       title: story.title,
@@ -277,13 +277,14 @@ export const updateStory = async (
   const previousStatus = story.status ? story.status.toString() : undefined;
   const nextStatus: string = data.status || story.status || 'draft';
   const willBePublished = nextStatus === 'ongoing' || nextStatus === 'completed';
-  const becamePublished = !previousStatus || previousStatus === 'draft';
-  const unpublishing = previousStatus === 'published' || previousStatus === 'completed';
+  const wasPublished = previousStatus === 'ongoing' || previousStatus === 'completed';
+  const becamePublished = !wasPublished && willBePublished;
+  const unpublishing = wasPublished && !willBePublished;
 
   Object.assign(story, data);
   await story.save();
 
-  if (becamePublished && willBePublished) {
+  if (becamePublished) {
     await publishEvent(STORY_PUBLISHED, {
       storyId: story._id.toString(),
       title: story.title,
@@ -291,7 +292,12 @@ export const updateStory = async (
     });
   }
 
-  if (unpublishing && !willBePublished) {
+  if (unpublishing) {
+    await Promise.all([
+      cacheService.del(NEW_RELEASES_CACHE_KEY),
+      cacheService.del(RECENTLY_UPDATED_CACHE_KEY),
+      cacheService.del(FEATURED_CACHE_KEY),
+    ]);
     await publishEvent(STORY_UNPUBLISHED, {
       storyId: story._id.toString(),
       title: story.title,
@@ -340,6 +346,12 @@ export const deleteStory = async (
   }
 
   await Story.deleteOne({ _id: story._id });
+
+  await Promise.all([
+    cacheService.del(NEW_RELEASES_CACHE_KEY),
+    cacheService.del(RECENTLY_UPDATED_CACHE_KEY),
+    cacheService.del(FEATURED_CACHE_KEY),
+  ]);
 
   await publishEvent(STORY_DELETED, {
     storyId: story._id.toString(),
@@ -495,6 +507,7 @@ const PUBLISHED_FILTER: Record<string, any> = {
 // Feed section cache keys (Redis sorted sets) + TTL
 const NEW_RELEASES_CACHE_KEY = 'feed:new_releases';
 const RECENTLY_UPDATED_CACHE_KEY = 'feed:recently_updated';
+const FEATURED_CACHE_KEY = 'feed:featured';
 const SECTION_CACHE_TTL_SECONDS = 15 * 60;
 
 /**
@@ -566,6 +579,12 @@ const primeSectionCache = async (
  * Retrieves featured stories (editorially curated only, published only).
  */
 export const getFeaturedStories = async (limit: number = 10): Promise<any[]> => {
+  const cached = await hydrateCachedStories(FEATURED_CACHE_KEY, limit, { featured: true });
+  if (cached.length > 0) {
+    logger.debug(`[FeedCache] featured served from cache (${limit})`);
+    return cached;
+  }
+
   const stories = await Story.find({
     ...PUBLISHED_FILTER,
     featured: true,
@@ -573,6 +592,10 @@ export const getFeaturedStories = async (limit: number = 10): Promise<any[]> => 
     .sort({ featuredAt: -1, createdAt: -1 })
     .limit(limit)
     .lean();
+
+  await primeSectionCache(FEATURED_CACHE_KEY, stories, (s) =>
+    new Date(s.featuredAt || s.createdAt || 0).getTime()
+  );
 
   return stories;
 };
@@ -621,7 +644,9 @@ export const getRecommendedStories = async (userId?: string, limit: number = 4):
  */
 export const getNewReleases = async (limit: number = 6): Promise<any[]> => {
   // Read-through hydration: use cache when it can fully satisfy the limit.
-  const cached = await hydrateCachedStories(NEW_RELEASES_CACHE_KEY, limit);
+  const cached = await hydrateCachedStories(NEW_RELEASES_CACHE_KEY, limit, {
+    tags: { $in: ['New Release'] },
+  });
   if (cached.length > 0) {
     logger.debug(`[FeedCache] new-releases served from cache (${limit})`);
     return cached;

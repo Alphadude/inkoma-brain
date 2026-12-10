@@ -1,4 +1,5 @@
 import express, { Application, Request, Response } from 'express';
+import mongoose from 'mongoose';
 import helmet from 'helmet';
 import cors from 'cors';
 import mongoSanitize from 'express-mongo-sanitize';
@@ -6,10 +7,12 @@ import hpp from 'hpp';
 import morgan from 'morgan';
 import swaggerUi from 'swagger-ui-express';
 
+import env from './config/env';
 import swaggerDocument from './docs/swagger.json';
 import { limiter } from './middlewares/rateLimiter';
 import routes from './routes/index';
 import errorMiddleware from './middlewares/error.middleware';
+import ApiError from './utils/ApiError';
 import logger from './utils/logger';
 import cacheService from './services/cache.service';
 
@@ -22,7 +25,22 @@ app.set('trust proxy', 1);
 app.use(helmet({ contentSecurityPolicy: false }));
 
 // ── CORS ───────────────────────────────────────────────────────────────────
-app.use(cors());
+if (env.nodeEnv === 'production' && env.allowedOrigins.length === 0) {
+  logger.warn('ALLOWED_ORIGINS is not set in production — CORS currently permits all origins.');
+}
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || env.allowedOrigins.length === 0 || env.allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new ApiError(403, 'Origin not allowed by CORS'));
+      }
+    },
+    credentials: true,
+  })
+);
 
 // ── Swagger documentation ──────────────────────────────────────────────────
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
@@ -34,8 +52,15 @@ app.get('/api-docs.json', (_req: Request, res: Response) => {
 app.use(limiter);
 
 // ── Body parsing ──────────────────────────────────────────────────────────
-app.use(express.json({ limit: '10kb' }));
-app.use(express.urlencoded({ extended: true, limit: '10kb' }));
+app.use(
+  express.json({
+    limit: '5mb',
+    verify: (req, _res, buf) => {
+      (req as Request & { rawBody?: Buffer }).rawBody = buf;
+    },
+  })
+);
+app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
 // ── NoSQL injection sanitisation ─────────────────────────────────────────
 app.use(mongoSanitize());
@@ -54,8 +79,12 @@ if (process.env.NODE_ENV !== 'test') {
 
 // ── Health check ──────────────────────────────────────────────────────────
 app.get('/health', (_req: Request, res: Response) => {
-  res.status(200).json({
-    status: 'ok',
+  const dbReady = mongoose.connection.readyState === 1;
+  const statusCode = dbReady ? 200 : 503;
+
+  res.status(statusCode).json({
+    status: dbReady ? 'ok' : 'degraded',
+    db: dbReady ? 'connected' : 'disconnected',
     cache: cacheService.status(),
     timestamp: new Date().toISOString(),
   });

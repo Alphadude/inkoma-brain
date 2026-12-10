@@ -116,12 +116,13 @@ export const generateUserRecommendations = async (
   await UserRecommendation.findOneAndUpdate(
     { userId },
     {
-      userId,
-      recommendations: recommendations.map((r) => ({ storyId: r.storyId, score: r.score })),
-      explorationStoryIds,
-      $setOnInsert: { updatedAt: new Date() },
+      $set: {
+        userId,
+        recommendations: recommendations.map((r) => ({ storyId: r.storyId, score: r.score })),
+        explorationStoryIds,
+      },
     },
-    { upsert: true }
+    { upsert: true, new: true }
   );
 
   return recommendations;
