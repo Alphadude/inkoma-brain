@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import User from '../models/user.model';
 import Story from '../models/story.model';
 import ApiError from '../utils/ApiError';
+import { createNotification } from './notification.service';
 import {
   IUser,
   UpdateProfileInput,
@@ -629,7 +630,6 @@ export const followUser = async (
   const follower = await User.findById(currentUserId).lean();
   if (follower) {
     try {
-      const { createNotification } = await import('./notification.service');
       await createNotification({
         recipient: targetUserId,
         actor: currentUserId,
