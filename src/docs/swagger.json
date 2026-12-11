@@ -2826,7 +2826,7 @@
           "Sections"
         ],
         "summary": "Get editorially featured stories",
-        "description": "Returns published stories curated as featured, served with read-through Redis/in-memory caching.",
+        "description": "Returns published stories curated as featured, served with read-through Valkey/in-memory caching.",
         "responses": {
           "200": {
             "description": "Featured stories fetched successfully"

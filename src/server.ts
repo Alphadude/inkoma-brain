@@ -7,7 +7,7 @@ import './config/env';
 import mongoose from 'mongoose';
 import app from './app';
 import connectDB from './config/db';
-import getRedisClient, { closeRedisClient } from './config/redis';
+import getValkeyClient, { closeValkeyClient } from './config/valkey';
 import { processPendingEvents } from './services/outbox.service';
 import { runNightlyRecommendationBatch } from './services/recommendation.service';
 import logger from './utils/logger';
@@ -47,10 +47,10 @@ const startRecommendationBatch = (): NodeJS.Timeout => {
 (async () => {
   await connectDB();
 
-  const redisClient = getRedisClient();
-  if (redisClient) {
-    redisClient.connect().catch((err) => {
-      logger.error(`Redis connection failed — falling back to in-memory cache: ${(err as Error).message}`);
+  const valkeyClient = getValkeyClient();
+  if (valkeyClient) {
+    valkeyClient.connect().catch((err: Error) => {
+      logger.error(`Valkey connection failed — falling back to in-memory cache: ${err.message}`);
     });
   }
 
@@ -80,7 +80,7 @@ const startRecommendationBatch = (): NodeJS.Timeout => {
     server.close(async () => {
       logger.info('HTTP server closed');
       try {
-        await closeRedisClient();
+        await closeValkeyClient();
         await mongoose.connection.close();
         logger.info('Database and cache connections closed');
       } catch (err) {

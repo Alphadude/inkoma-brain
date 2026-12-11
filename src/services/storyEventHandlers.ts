@@ -12,6 +12,7 @@ import logger from '../utils/logger';
 const NEW_RELEASES_KEY = 'feed:new_releases';
 const RECENTLY_UPDATED_KEY = 'feed:recently_updated';
 const FEATURED_KEY = 'feed:featured';
+const TRADITIONS_KEY = 'catalogue:traditions';
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
@@ -40,6 +41,7 @@ export const handleStoryPublished = async (payload: any): Promise<void> => {
   if (story.featured) {
     await cacheService.del(FEATURED_KEY);
   }
+  await cacheService.del(TRADITIONS_KEY);
 };
 
 export const handleChapterPublished = async (payload: any): Promise<void> => {
@@ -79,15 +81,25 @@ export const handleStoryUpdated = async (payload: any): Promise<void> => {
 };
 
 export const handleStoryUnpublished = async (_payload: any): Promise<void> => {
-  await cacheService.del(NEW_RELEASES_KEY);
-  await cacheService.del(RECENTLY_UPDATED_KEY);
-  await cacheService.del(FEATURED_KEY);
+  await Promise.all([
+    cacheService.del(NEW_RELEASES_KEY),
+    cacheService.del(RECENTLY_UPDATED_KEY),
+    cacheService.del(FEATURED_KEY),
+    cacheService.del(TRADITIONS_KEY),
+    cacheService.del('feed:trending:10'),
+    cacheService.del('feed:highest_rated:10'),
+  ]);
 };
 
 export const handleStoryDeleted = async (_payload: any): Promise<void> => {
-  await cacheService.del(NEW_RELEASES_KEY);
-  await cacheService.del(RECENTLY_UPDATED_KEY);
-  await cacheService.del(FEATURED_KEY);
+  await Promise.all([
+    cacheService.del(NEW_RELEASES_KEY),
+    cacheService.del(RECENTLY_UPDATED_KEY),
+    cacheService.del(FEATURED_KEY),
+    cacheService.del(TRADITIONS_KEY),
+    cacheService.del('feed:trending:10'),
+    cacheService.del('feed:highest_rated:10'),
+  ]);
 };
 
 const HANDLERS: Record<string, StoryEventHandlerFn> = {

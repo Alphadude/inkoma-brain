@@ -101,7 +101,10 @@ export const createStory = async (
 
   if (story.status === 'ongoing' || story.status === 'completed') {
     const releaseScore = new Date(story.publishedAt || story.createdAt || now).getTime();
-    await cacheService.addToSortedSet(NEW_RELEASES_CACHE_KEY, releaseScore, story._id.toString());
+    await Promise.all([
+      cacheService.addToSortedSet(NEW_RELEASES_CACHE_KEY, releaseScore, story._id.toString()),
+      cacheService.del(TRADITIONS_CACHE_KEY),
+    ]);
     await cacheService.expire(NEW_RELEASES_CACHE_KEY, SECTION_CACHE_TTL_SECONDS);
 
     await publishEvent(STORY_PUBLISHED, {
@@ -332,6 +335,9 @@ export const updateStory = async (
       cacheService.del(NEW_RELEASES_CACHE_KEY),
       cacheService.del(RECENTLY_UPDATED_CACHE_KEY),
       cacheService.del(FEATURED_CACHE_KEY),
+      cacheService.del(TRADITIONS_CACHE_KEY),
+      cacheService.del('feed:trending:10'),
+      cacheService.del('feed:highest_rated:10'),
     ]);
     await publishEvent(STORY_UNPUBLISHED, {
       storyId: story._id.toString(),
@@ -459,6 +465,9 @@ export const deleteStory = async (
     cacheService.del(NEW_RELEASES_CACHE_KEY),
     cacheService.del(RECENTLY_UPDATED_CACHE_KEY),
     cacheService.del(FEATURED_CACHE_KEY),
+    cacheService.del(TRADITIONS_CACHE_KEY),
+    cacheService.del('feed:trending:10'),
+    cacheService.del('feed:highest_rated:10'),
   ]);
 
   await publishEvent(STORY_DELETED, {
@@ -468,39 +477,65 @@ export const deleteStory = async (
 };
 
 /**
- * Retrieves top trending stories for the explore carousel.
+ * Retrieves top trending stories for the explore carousel (Valkey cached, 5m TTL).
  */
 export const getTrendingStories = async (limit: number = 10): Promise<any[]> => {
+  const cacheKey = `feed:trending:${limit}`;
+  const cached = await cacheService.get<any[]>(cacheKey);
+  if (cached) {
+    logger.debug(`[FeedCache] trending served from cache (${limit})`);
+    return cached;
+  }
+
   const stories = await Story.find({ status: { $in: ['ongoing', 'completed'] } })
     .sort({ readsCount: -1, likesCount: -1, updatedAt: -1 })
     .limit(limit);
 
-  return stories.map((s, idx) => ({
+  const formatted = stories.map((s, idx) => ({
     ...s.toObject(),
     rank: idx + 1,
     rating: 5.0,
   }));
+
+  await cacheService.set(cacheKey, formatted, 5 * 60);
+  return formatted;
 };
 
 /**
- * Retrieves highest rated stories for explore section.
+ * Retrieves highest rated stories for explore section (Valkey cached, 5m TTL).
  */
 export const getHighestRatedStories = async (limit: number = 10): Promise<any[]> => {
+  const cacheKey = `feed:highest_rated:${limit}`;
+  const cached = await cacheService.get<any[]>(cacheKey);
+  if (cached) {
+    logger.debug(`[FeedCache] highest-rated served from cache (${limit})`);
+    return cached;
+  }
+
   const stories = await Story.find({ status: { $in: ['ongoing', 'completed'] } })
     .sort({ likesCount: -1, readsCount: -1 })
     .limit(limit);
 
-  return stories.map((s, idx) => ({
+  const formatted = stories.map((s, idx) => ({
     ...s.toObject(),
     rank: idx + 1,
     rating: 5.0,
   }));
+
+  await cacheService.set(cacheKey, formatted, 5 * 60);
+  return formatted;
 };
 
 /**
- * Retrieves folklore traditions metadata and live manuscript counts.
+ * Retrieves folklore traditions metadata and live manuscript counts (Valkey cached, 10m TTL).
  */
 export const getTraditionsWithCounts = async (): Promise<any[]> => {
+  const cached = await cacheService.get<any[]>(TRADITIONS_CACHE_KEY);
+  if (cached) {
+    logger.debug('[FeedCache] traditions served from cache');
+    return cached;
+  }
+
   const counts = await Story.aggregate([
     { $match: { status: { $in: ['ongoing', 'completed'] } } },
     { $group: { _id: '$tradition', count: { $sum: 1 } } },
@@ -596,7 +631,7 @@ export const getTraditionsWithCounts = async (): Promise<any[]> => {
     },
   ];
 
-  return catalogue.map((item) => {
+  const result = catalogue.map((item) => {
     const liveCount =
       countMap.get(item.tradition.toLowerCase()) ||
       countMap.get(item.id.toLowerCase()) ||
@@ -606,16 +641,20 @@ export const getTraditionsWithCounts = async (): Promise<any[]> => {
       count: liveCount,
     };
   });
+
+  await cacheService.set(TRADITIONS_CACHE_KEY, result, 10 * 60);
+  return result;
 };
 
 const PUBLISHED_FILTER: Record<string, any> = {
   status: { $in: ['ongoing', 'completed'] },
 };
 
-// Feed section cache keys (Redis sorted sets) + TTL
+// Feed section cache keys (Valkey sorted sets & JSON keys) + TTL
 const NEW_RELEASES_CACHE_KEY = 'feed:new_releases';
 const RECENTLY_UPDATED_CACHE_KEY = 'feed:recently_updated';
 const FEATURED_CACHE_KEY = 'feed:featured';
+const TRADITIONS_CACHE_KEY = 'catalogue:traditions';
 const SECTION_CACHE_TTL_SECONDS = 15 * 60;
 
 /**

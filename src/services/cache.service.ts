@@ -1,4 +1,5 @@
-import getRedisClient from '../config/redis';
+import { Valkey } from 'iovalkey';
+import getValkeyClient from '../config/valkey';
 import logger from '../utils/logger';
 
 export interface SortedSetEntry {
@@ -7,6 +8,8 @@ export interface SortedSetEntry {
 }
 
 export interface CacheBackend {
+  get<T = unknown>(key: string): Promise<T | null>;
+  set<T = unknown>(key: string, value: T, ttlSeconds?: number): Promise<void>;
   addToSortedSet(key: string, score: number, member: string): Promise<void>;
   removeFromSortedSet(key: string, member: string): Promise<void>;
   getSortedSet(key: string, start: number, end: number): Promise<SortedSetEntry[]>;
@@ -15,10 +18,11 @@ export interface CacheBackend {
 }
 
 /**
- * In-memory backend used when Redis is unavailable.
+ * In-memory backend used when Valkey is unavailable.
  * Supports TTL so expiry semantics still behave predictably in development.
  */
 class InMemoryCacheBackend implements CacheBackend {
+  private values = new Map<string, string>();
   private sets = new Map<string, SortedSetEntry[]>();
   private expirations = new Map<string, number>();
 
@@ -26,11 +30,32 @@ class InMemoryCacheBackend implements CacheBackend {
     const expiresAt = this.expirations.get(key);
     if (expiresAt === undefined) return false;
     if (Date.now() >= expiresAt) {
+      this.values.delete(key);
       this.sets.delete(key);
       this.expirations.delete(key);
       return true;
     }
     return false;
+  }
+
+  async get<T = unknown>(key: string): Promise<T | null> {
+    if (this.isExpired(key)) return null;
+    const raw = this.values.get(key);
+    if (raw === undefined) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  async set<T = unknown>(key: string, value: T, ttlSeconds?: number): Promise<void> {
+    this.values.set(key, JSON.stringify(value));
+    if (ttlSeconds && ttlSeconds > 0) {
+      await this.expire(key, ttlSeconds);
+    } else {
+      this.expirations.delete(key);
+    }
   }
 
   async addToSortedSet(key: string, score: number, member: string): Promise<void> {
@@ -59,6 +84,7 @@ class InMemoryCacheBackend implements CacheBackend {
   }
 
   async del(key: string): Promise<void> {
+    this.values.delete(key);
     this.sets.delete(key);
     this.expirations.delete(key);
   }
@@ -69,15 +95,34 @@ class InMemoryCacheBackend implements CacheBackend {
 }
 
 /**
- * Redis sorted-set backend. Every operation is wrapped so a cache outage
+ * Valkey backend powered by iovalkey. Every operation is wrapped so a cache outage
  * degrades to the in-memory backend (and then to MongoDB) instead of
  * breaking requests.
  */
-class RedisCacheBackend implements CacheBackend {
-  constructor(private client: any) {}
+class ValkeyCacheBackend implements CacheBackend {
+  constructor(private client: Valkey) {}
 
   isReady(): boolean {
     return this.client?.status === 'ready';
+  }
+
+  async get<T = unknown>(key: string): Promise<T | null> {
+    const raw = await this.client.get(key);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  async set<T = unknown>(key: string, value: T, ttlSeconds?: number): Promise<void> {
+    const serialized = JSON.stringify(value);
+    if (ttlSeconds && ttlSeconds > 0) {
+      await this.client.set(key, serialized, 'EX', ttlSeconds);
+    } else {
+      await this.client.set(key, serialized);
+    }
   }
 
   async addToSortedSet(key: string, score: number, member: string): Promise<void> {
@@ -89,8 +134,8 @@ class RedisCacheBackend implements CacheBackend {
   }
 
   async getSortedSet(key: string, start: number, end: number): Promise<SortedSetEntry[]> {
-    // ZREVRANGE: highest scores first (newest / most recent activity first)
-    const results: string[] = await this.client.zrevrange(key, start, end, 'WITHSCORES');
+    // Modern Valkey ZRANGE with REV returns highest scores first
+    const results: string[] = await this.client.zrange(key, start, end, 'REV', 'WITHSCORES');
     const entries: SortedSetEntry[] = [];
     for (let i = 0; i < results.length; i += 2) {
       entries.push({ score: Number(results[i + 1]), value: String(results[i]) });
@@ -109,40 +154,54 @@ class RedisCacheBackend implements CacheBackend {
 
 /**
  * Cache facade with two layers:
- *  - Redis backend when the client is connected and ready
- *  - In-memory sorted-set backend otherwise (local dev / Redis outage)
+ *  - Valkey backend when the client is connected and ready
+ *  - In-memory backend otherwise (local dev / Valkey outage)
  *
- * All operations swallow Redis errors and fall back to memory so callers
+ * All operations swallow Valkey errors and fall back to memory so callers
  * never see a cache failure.
  */
 class CacheService {
   private memoryBackend = new InMemoryCacheBackend();
-  private redisBackend: RedisCacheBackend | null = null;
+  private valkeyBackend: ValkeyCacheBackend | null = null;
 
   constructor() {
-    const redis = getRedisClient();
-    if (redis) {
-      this.redisBackend = new RedisCacheBackend(redis);
+    const valkey = getValkeyClient();
+    if (valkey) {
+      this.valkeyBackend = new ValkeyCacheBackend(valkey);
     }
   }
 
   /** Which layer is currently serving cache reads/writes. */
-  status(): 'redis' | 'memory' {
-    return this.redisBackend?.isReady() ? 'redis' : 'memory';
+  status(): 'valkey' | 'memory' {
+    return this.valkeyBackend?.isReady() ? 'valkey' : 'memory';
   }
 
   private async run<T>(
-    redisOp: (backend: RedisCacheBackend) => Promise<T>,
+    valkeyOp: (backend: ValkeyCacheBackend) => Promise<T>,
     memoryOp: () => Promise<T>
   ): Promise<T> {
-    if (this.redisBackend?.isReady()) {
+    if (this.valkeyBackend?.isReady()) {
       try {
-        return await redisOp(this.redisBackend);
+        return await valkeyOp(this.valkeyBackend);
       } catch (err) {
-        logger.warn(`[Cache] Redis op failed, using in-memory fallback: ${(err as Error).message}`);
+        logger.warn(`[Cache] Valkey op failed, using in-memory fallback: ${(err as Error).message}`);
       }
     }
     return memoryOp();
+  }
+
+  async get<T = unknown>(key: string): Promise<T | null> {
+    return this.run(
+      (b) => b.get<T>(key),
+      () => this.memoryBackend.get<T>(key)
+    );
+  }
+
+  async set<T = unknown>(key: string, value: T, ttlSeconds?: number): Promise<void> {
+    return this.run(
+      (b) => b.set<T>(key, value, ttlSeconds),
+      () => this.memoryBackend.set<T>(key, value, ttlSeconds)
+    );
   }
 
   async addToSortedSet(key: string, score: number, member: string): Promise<void> {

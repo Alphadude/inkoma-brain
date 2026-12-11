@@ -266,21 +266,27 @@ async function runTestSuite() {
     const rootUrl = `http://127.0.0.1:${port}`;
     const resHealth = await fetch(`${rootUrl}/health`);
     const healthJson = await resHealth.json();
-    if (resHealth.status !== 200 || healthJson.db !== 'connected' || !['redis', 'memory'].includes(healthJson.cache)) {
+    if (resHealth.status !== 200 || healthJson.db !== 'connected' || !['valkey', 'memory'].includes(healthJson.cache)) {
       throw new Error(`Health check unexpected payload: ${JSON.stringify(healthJson)}`);
     }
 
-    const [resSecFeat, resSecNew, resSecRecUpd, resSecRec] = await Promise.all([
+    const [resSecFeat, resSecNew, resSecRecUpd, resSecRec, resTrending, resTopRated, resTraditions] = await Promise.all([
       fetch(`${baseUrl}/sections/featured`),
       fetch(`${baseUrl}/sections/new-releases`),
       fetch(`${baseUrl}/sections/recently-updated`),
       fetch(`${baseUrl}/sections/recommended`, { headers: { Authorization: `Bearer ${readerToken}` } }),
+      fetch(`${baseUrl}/stories/trending`),
+      fetch(`${baseUrl}/stories/highest-rated`),
+      fetch(`${baseUrl}/stories/traditions`),
     ]);
     for (const [label, r] of [
       ['featured', resSecFeat],
       ['new-releases', resSecNew],
       ['recently-updated', resSecRecUpd],
       ['recommended', resSecRec],
+      ['trending', resTrending],
+      ['highest-rated', resTopRated],
+      ['traditions', resTraditions],
     ]) {
       if (r.status !== 200) {
         throw new Error(`Section /${label} failed with status ${r.status}`);

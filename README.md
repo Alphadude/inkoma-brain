@@ -45,7 +45,7 @@ A production-ready, secure, and well-structured REST API boilerplate built with 
 - 🏠 **Home Feed & Sections** — Curated home feed (featured, recommended, new releases, recently updated) with strict published-only queries
 - ⚡ **Recommendation Engine** — Personalized + cold-start (trending 7-day) recommendations with exploration injection and dismissal handling
 - 📨 **Story Event Outbox** — Durable outbox pattern + worker for story lifecycle events (`story.published`, `chapter.published`, `story.updated`, `story.unpublished`, `story.deleted`)
-- ⚡ **Redis Cache** — Sorted-set based feed caching with automatic in-memory fallback
+- ⚡ **Valkey Cache** — Sorted-set & JSON caching via `iovalkey` with automatic in-memory fallback
 - 🛡️ **Resilient APIs** — Feed endpoints never return 500; fallbacks to cache/DB on failure
 
 ---
@@ -57,7 +57,7 @@ A production-ready, secure, and well-structured REST API boilerplate built with 
 | `typescript` | ^5.4 | Type safety & modern JS features |
 | `express` | ^4.19 | HTTP framework |
 | `mongoose` | ^8.4 | MongoDB ODM |
-| `ioredis` | ^6.1 | Redis sorted-set cache for feed sections |
+| `iovalkey` | ^0.4 | Valkey sorted-set & JSON cache for feed sections |
 | `dotenv` | ^16 | Environment variable loading |
 | `helmet` | ^7 | Secure HTTP headers |
 | `cors` | ^2.8 | Cross-origin resource sharing |
@@ -129,7 +129,7 @@ Copy `.env.example` → `.env` and set the following:
 | `PORT` | HTTP port the server listens on | `5000` |
 | `NODE_ENV` | Runtime environment | `development` \| `production` |
 | `MONGO_URI` | MongoDB connection string | `mongodb://127.0.0.1:27017/mydb` |
-| `REDIS_URL` | Redis connection string for feed cache (optional; falls back to in-memory) | `redis://localhost:6379` |
+| `VALKEY_URL` | Valkey connection string for feed cache (optional; falls back to in-memory) | `valkey://127.0.0.1:6379` |
 | `JWT_SECRET` | Secret key for signing JWTs (min 32 chars) | `a_long_random_secret_string` |
 | `JWT_EXPIRES_IN` | JWT token lifetime | `7d` \| `1h` \| `15m` |
 | `BCRYPT_ROUNDS` | Bcrypt hash cost (10–14 recommended) | `12` |
