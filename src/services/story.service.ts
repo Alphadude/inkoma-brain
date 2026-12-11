@@ -80,6 +80,9 @@ export const createStory = async (
   }
 
   const tags = Array.from(tagSet);
+  const now = new Date();
+  const initialStatus = data.status || 'ongoing';
+  const isPublished = initialStatus === 'ongoing' || initialStatus === 'completed';
 
   const story = await Story.create({
     ...data,
@@ -93,9 +96,14 @@ export const createStory = async (
     authorAvatar: data.authorAvatar || undefined,
     authorBio: data.authorBio || undefined,
     chapters,
+    ...(isPublished ? { publishedAt: now } : {}),
   });
 
   if (story.status === 'ongoing' || story.status === 'completed') {
+    const releaseScore = new Date(story.publishedAt || story.createdAt || now).getTime();
+    await cacheService.addToSortedSet(NEW_RELEASES_CACHE_KEY, releaseScore, story._id.toString());
+    await cacheService.expire(NEW_RELEASES_CACHE_KEY, SECTION_CACHE_TTL_SECONDS);
+
     await publishEvent(STORY_PUBLISHED, {
       storyId: story._id.toString(),
       title: story.title,
@@ -273,18 +281,45 @@ export const updateStory = async (
     }));
   }
 
-  // Detect status transitions to emit the right events
+  // Detect status & chapter transitions to emit the right events and update feed caches immediately
   const previousStatus = story.status ? story.status.toString() : undefined;
+  const previousChaptersCount = story.chapters ? story.chapters.length : 0;
+  const previousPublishedChaptersCount = (story.chapters || []).filter((c) => c.status === 'published').length;
+
   const nextStatus: string = data.status || story.status || 'draft';
   const willBePublished = nextStatus === 'ongoing' || nextStatus === 'completed';
   const wasPublished = previousStatus === 'ongoing' || previousStatus === 'completed';
   const becamePublished = !wasPublished && willBePublished;
   const unpublishing = wasPublished && !willBePublished;
 
+  const nextChaptersCount = data.chapters ? data.chapters.length : previousChaptersCount;
+  const nextPublishedChaptersCount = data.chapters
+    ? data.chapters.filter((c) => c.status === 'published').length
+    : previousPublishedChaptersCount;
+  const chapterAddedOrPublished =
+    !!data.chapters &&
+    (nextChaptersCount > previousChaptersCount || nextPublishedChaptersCount > previousPublishedChaptersCount);
+
   Object.assign(story, data);
+
+  const now = new Date();
+  if (becamePublished) {
+    if (!story.tags.includes('New Release')) {
+      story.tags = ['New Release', ...story.tags];
+    }
+    story.publishedAt = story.publishedAt || now;
+  }
+  if (chapterAddedOrPublished && willBePublished) {
+    story.lastActivityAt = now;
+  }
+
   await story.save();
 
   if (becamePublished) {
+    const releaseScore = new Date(story.publishedAt || now).getTime();
+    await cacheService.addToSortedSet(NEW_RELEASES_CACHE_KEY, releaseScore, story._id.toString());
+    await cacheService.expire(NEW_RELEASES_CACHE_KEY, SECTION_CACHE_TTL_SECONDS);
+
     await publishEvent(STORY_PUBLISHED, {
       storyId: story._id.toString(),
       title: story.title,
@@ -305,18 +340,18 @@ export const updateStory = async (
     });
   }
 
-  // If chapters were included and any is now published, emit chapter events
-  if (data.chapters) {
-    for (const ch of data.chapters) {
-      if (ch.status === 'published') {
-        await publishEvent(CHAPTER_PUBLISHED, {
-          storyId: story._id.toString(),
-          chapterId: (ch as any)._id?.toString(),
-          chapterNumber: ch.chapterNumber,
-        });
-        break;
-      }
-    }
+  // If a new chapter was added or published on a live story, update Recently Updated immediately
+  if (chapterAddedOrPublished && willBePublished) {
+    const activityScore = new Date(story.lastActivityAt || now).getTime();
+    await cacheService.addToSortedSet(RECENTLY_UPDATED_CACHE_KEY, activityScore, story._id.toString());
+    await cacheService.expire(RECENTLY_UPDATED_CACHE_KEY, SECTION_CACHE_TTL_SECONDS);
+
+    const latestChapter = story.chapters[story.chapters.length - 1];
+    await publishEvent(CHAPTER_PUBLISHED, {
+      storyId: story._id.toString(),
+      chapterId: (latestChapter as any)?._id?.toString(),
+      chapterNumber: latestChapter?.chapterNumber,
+    });
   }
 
   await publishEvent(STORY_UPDATED, {
@@ -324,6 +359,79 @@ export const updateStory = async (
     title: story.title,
     status: story.status,
   });
+
+  return story;
+};
+
+/**
+ * Appends a new chapter to an existing story and surfaces it under Recently Updated when published.
+ */
+export const addChapterToStory = async (
+  storyId: string,
+  userId: string,
+  userRole: string,
+  chapterInput: {
+    chapterNumber?: number;
+    title: string;
+    summary?: string;
+    content: string;
+    status?: 'draft' | 'published';
+    estimatedReadTime?: number;
+    hasAudioNarration?: boolean;
+    audioUrl?: string;
+  }
+): Promise<IStory> => {
+  const story = await Story.findById(storyId);
+  if (!story) {
+    throw new ApiError(404, 'Story not found');
+  }
+
+  if (story.author.toString() !== userId && userRole !== 'admin') {
+    throw new ApiError(403, 'You do not have permission to modify this story');
+  }
+
+  const nextChapterNumber = chapterInput.chapterNumber || story.chapters.length + 1;
+  const wordCount = chapterInput.content?.trim().split(/\s+/).length || 0;
+  const estimatedReadTime =
+    chapterInput.estimatedReadTime || Math.max(1, Math.ceil(wordCount / 200));
+
+  const chapterStatus = chapterInput.status || 'published';
+  const now = new Date();
+
+  story.chapters.push({
+    chapterNumber: nextChapterNumber,
+    title: chapterInput.title,
+    summary: chapterInput.summary,
+    content: chapterInput.content,
+    status: chapterStatus,
+    estimatedReadTime,
+    hasAudioNarration: !!chapterInput.hasAudioNarration,
+    audioUrl: chapterInput.audioUrl,
+    publishedAt: chapterStatus === 'published' ? now : undefined,
+  } as any);
+
+  if (chapterInput.hasAudioNarration && !story.tags.includes('Audio Narration')) {
+    story.tags.push('Audio Narration');
+  }
+
+  const isPublishedStory = story.status === 'ongoing' || story.status === 'completed';
+  if (isPublishedStory) {
+    story.lastActivityAt = now;
+  }
+
+  await story.save();
+
+  if (isPublishedStory) {
+    await cacheService.addToSortedSet(RECENTLY_UPDATED_CACHE_KEY, now.getTime(), story._id.toString());
+    await cacheService.expire(RECENTLY_UPDATED_CACHE_KEY, SECTION_CACHE_TTL_SECONDS);
+
+    const addedChapter = story.chapters[story.chapters.length - 1];
+    await publishEvent(CHAPTER_PUBLISHED, {
+      storyId: story._id.toString(),
+      chapterId: (addedChapter as any)?._id?.toString(),
+      chapterNumber: addedChapter?.chapterNumber,
+    });
+  }
 
   return story;
 };

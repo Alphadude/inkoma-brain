@@ -28,14 +28,15 @@ export const handleStoryPublished = async (payload: any): Promise<void> => {
     return;
   }
 
-  story.lastActivityAt = new Date();
-  await story.save({ validateBeforeSave: false });
+  if (!story.publishedAt) {
+    story.publishedAt = new Date();
+    await story.save({ validateBeforeSave: false });
+  }
 
   const score = story.publishedAt ? new Date(story.publishedAt).getTime() : Date.now();
   if (story.tags?.includes('New Release')) {
-    await cacheService.addToSortedSet(NEW_RELEASES_KEY, score, `${story._id}:${STORY_PUBLISHED}`);
+    await cacheService.addToSortedSet(NEW_RELEASES_KEY, score, String(story._id));
   }
-  await cacheService.addToSortedSet(RECENTLY_UPDATED_KEY, score, `${story._id}:${STORY_PUBLISHED}`);
   if (story.featured) {
     await cacheService.del(FEATURED_KEY);
   }
@@ -48,14 +49,15 @@ export const handleChapterPublished = async (payload: any): Promise<void> => {
     return;
   }
 
+  if (story.status && !['ongoing', 'completed'].includes(story.status)) {
+    return;
+  }
+
   story.lastActivityAt = new Date();
   await story.save({ validateBeforeSave: false });
 
   const score = story.lastActivityAt.getTime();
-  await cacheService.addToSortedSet(RECENTLY_UPDATED_KEY, score, `${story._id}:${CHAPTER_PUBLISHED}`);
-  if (story.tags?.includes('New Release')) {
-    await cacheService.addToSortedSet(NEW_RELEASES_KEY, score, `${story._id}:${CHAPTER_PUBLISHED}`);
-  }
+  await cacheService.addToSortedSet(RECENTLY_UPDATED_KEY, score, String(story._id));
 };
 
 export const handleStoryUpdated = async (payload: any): Promise<void> => {

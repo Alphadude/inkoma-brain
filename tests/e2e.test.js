@@ -304,7 +304,72 @@ async function runTestSuite() {
     }
     const largeStoryJson = await resLargeStory.json();
     largeBodyStory = largeStoryJson.data.story;
-    console.log(' [9/9] Health DB/cache check, Sections API, and >10KB story payload verified.');
+    console.log(' [9/10] Health DB/cache check, Sections API, and >10KB story payload verified.');
+
+    // 10. Newly uploaded story -> New Releases; Adding chapter to existing story -> Recently Updated
+    const resHomeAfterNew = await fetch(`${baseUrl}/stories/feed/home`);
+    const homeAfterNewJson = await resHomeAfterNew.json();
+    const inNewReleases = homeAfterNewJson.data.newReleases.some(
+      (s) => s.id === largeBodyStory._id.toString()
+    );
+    if (!inNewReleases) {
+      throw new Error('Newly uploaded story did not appear under Home Page newReleases immediately');
+    }
+
+    // Add a new chapter to older testStory via POST /stories/:id/chapters
+    const resAddChap = await fetch(`${baseUrl}/stories/${testStory._id}/chapters`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authorToken}` },
+      body: JSON.stringify({
+        title: 'Chapter 2: Return of the Calabash',
+        content: 'The drumbeats echoed across the valley as the second moon rose.',
+      }),
+    });
+    if (resAddChap.status !== 201) {
+      const err = await resAddChap.text();
+      throw new Error(`Add chapter failed: status ${resAddChap.status} - ${err}`);
+    }
+
+    const [resHomeAfterChap, resSecRecUpdAfterChap] = await Promise.all([
+      fetch(`${baseUrl}/stories/feed/home`),
+      fetch(`${baseUrl}/sections/recently-updated`),
+    ]);
+    const homeAfterChapJson = await resHomeAfterChap.json();
+    const secRecUpdJson = await resSecRecUpdAfterChap.json();
+
+    if (homeAfterChapJson.data.recentlyUpdated[0]?.id !== testStory._id.toString()) {
+      throw new Error(
+        `Expected testStory (${testStory._id}) at top of Home recentlyUpdated, got ${homeAfterChapJson.data.recentlyUpdated[0]?.id}`
+      );
+    }
+    if (secRecUpdJson.data.stories[0]?._id !== testStory._id.toString()) {
+      throw new Error(
+        `Expected testStory (${testStory._id}) at top of /sections/recently-updated, got ${secRecUpdJson.data.stories[0]?._id}`
+      );
+    }
+
+    // Also verify adding a chapter via PUT /stories/:id updates Recently Updated immediately
+    const resPutChap = await fetch(`${baseUrl}/stories/${autoTaggedStory._id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authorToken}` },
+      body: JSON.stringify({
+        chapters: [
+          ...autoTaggedStory.chapters,
+          { title: 'Chapter 2: Digital Ancestors', content: 'A new signal emerged from the shrine.' },
+        ],
+      }),
+    });
+    if (resPutChap.status !== 200) {
+      const err = await resPutChap.text();
+      throw new Error(`PUT add chapter failed: status ${resPutChap.status} - ${err}`);
+    }
+    const resHomeAfterPut = await fetch(`${baseUrl}/stories/feed/home`);
+    const homeAfterPutJson = await resHomeAfterPut.json();
+    if (homeAfterPutJson.data.recentlyUpdated[0]?.id !== autoTaggedStory._id.toString()) {
+      throw new Error('Expected PUT-updated story with new chapter at top of Home recentlyUpdated');
+    }
+
+    console.log(' [10/10] New Release & Chapter-Added Recently Updated home placement verified.');
 
     console.log('\n ALL P-STACK REFACTORS & REGRESSION TESTS PASSED! \n');
   } finally {

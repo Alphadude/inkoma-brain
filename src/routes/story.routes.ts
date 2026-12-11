@@ -8,6 +8,7 @@ import {
   createStorySchema,
   updateStorySchema,
   storyQuerySchema,
+  addChapterSchema,
 } from './schemas/story.schema';
 import { createCommentSchema } from './schemas/comment.schema';
 
@@ -85,5 +86,10 @@ router
   .route('/:id')
   .put(protect, validate(updateStorySchema), storyController.updateStory)
   .delete(protect, storyController.deleteStory);
+
+/**
+ * @route   POST /api/v1/stories/:id/chapters — Append a new chapter to an existing story (Protected: Author or Admin)
+ */
+router.post('/:id/chapters', protect, validate(addChapterSchema), storyController.addChapter);
 
 export default router;

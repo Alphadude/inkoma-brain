@@ -48,6 +48,20 @@ export const updateStory = asyncHandler(async (req: Request, res: Response): Pro
 });
 
 /**
+ * POST /api/v1/stories/:id/chapters
+ * Append a new chapter to an existing story (and place under Recently Updated if published).
+ */
+export const addChapter = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const story = await storyService.addChapterToStory(
+    req.params['id']!,
+    req.user!._id.toString(),
+    req.user!.role,
+    req.body
+  );
+  res.status(201).json(new ApiResponse(201, { story }, 'Chapter added successfully'));
+});
+
+/**
  * DELETE /api/v1/stories/:id
  * Delete a story.
  */

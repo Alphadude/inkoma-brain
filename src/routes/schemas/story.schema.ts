@@ -1,15 +1,17 @@
 import Joi from 'joi';
 
-const chapterInputSchema = Joi.object({
+export const chapterInputSchema = Joi.object({
   chapterNumber: Joi.number().integer().min(1).optional(),
   title: Joi.string().trim().min(1).max(150).required(),
   summary: Joi.string().trim().max(500).allow('').optional(),
   content: Joi.string().trim().min(1).required(),
-  status: Joi.string().valid('draft', 'published').default('draft'),
+  status: Joi.string().valid('draft', 'published').default('published'),
   estimatedReadTime: Joi.number().min(1).optional(),
   hasAudioNarration: Joi.boolean().default(false),
   audioUrl: Joi.string().uri().allow('').optional(),
 });
+
+export const addChapterSchema = chapterInputSchema;
 
 export const createStorySchema = Joi.object({
   title: Joi.string().trim().min(1).max(120).required(),

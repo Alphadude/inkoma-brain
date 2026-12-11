@@ -2943,6 +2943,88 @@
           }
         }
       }
+    },
+    "/stories/{id}/chapters": {
+      "post": {
+        "tags": [
+          "Stories"
+        ],
+        "summary": "Add a new chapter to an existing story",
+        "description": "Appends a chapter to an existing story and immediately places published stories in the Home Page Recently Updated feed.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Story ID"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "title",
+                  "content"
+                ],
+                "properties": {
+                  "chapterNumber": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 150
+                  },
+                  "summary": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "content": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "draft",
+                      "published"
+                    ],
+                    "default": "published"
+                  },
+                  "hasAudioNarration": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "audioUrl": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Chapter added successfully"
+          },
+          "403": {
+            "description": "Not authorized to modify this story"
+          },
+          "404": {
+            "description": "Story not found"
+          }
+        }
+      }
     }
   },
   "components": {
