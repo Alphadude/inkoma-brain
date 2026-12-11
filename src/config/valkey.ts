@@ -23,6 +23,7 @@ export const getValkeyClient = (): Valkey | null => {
   }
 
   const client = new Valkey(valkeyUrl, {
+    family: 0, // Enable IPv4 + IPv6 dual-stack DNS for Render internal Key Value networking
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
     lazyConnect: true,

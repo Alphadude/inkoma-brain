@@ -86,6 +86,7 @@ app.get('/health', (_req: Request, res: Response) => {
     status: dbReady ? 'ok' : 'degraded',
     db: dbReady ? 'connected' : 'disconnected',
     cache: cacheService.status(),
+    cacheState: cacheService.clientState(),
     timestamp: new Date().toISOString(),
   });
 });

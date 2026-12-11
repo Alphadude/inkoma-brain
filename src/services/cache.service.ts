@@ -176,6 +176,11 @@ class CacheService {
     return this.valkeyBackend?.isReady() ? 'valkey' : 'memory';
   }
 
+  /** Safe connection state for diagnostics without exposing credentials. */
+  clientState(): string {
+    return getValkeyClient()?.status || 'unconfigured';
+  }
+
   private async run<T>(
     valkeyOp: (backend: ValkeyCacheBackend) => Promise<T>,
     memoryOp: () => Promise<T>
