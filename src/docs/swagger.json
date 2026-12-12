@@ -3025,6 +3025,31 @@
           }
         }
       }
+    },
+    "/admin/stats": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Get platform overview and analytics (Admin only)",
+        "description": "Returns aggregated counts and metrics across users, stories, engagement, community discussions/comments, donations by currency, support tickets, and system health (MongoDB, Valkey cache, outbox).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Platform statistics fetched successfully"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Admin role required"
+          }
+        }
+      }
     }
   },
   "components": {

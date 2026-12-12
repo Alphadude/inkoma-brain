@@ -72,8 +72,9 @@ async function runTestSuite() {
   const timestamp = Date.now();
   const authorEmail = `test_griot_${timestamp}@inkoma.test`;
   const readerEmail = `test_seeker_${timestamp}@inkoma.test`;
+  const adminEmail = `test_admin_${timestamp}@inkoma.test`;
 
-  let authorUser, readerUser, testStory, importedStoryId, autoTaggedStory, largeBodyStory;
+  let authorUser, readerUser, adminUser, testStory, importedStoryId, autoTaggedStory, largeBodyStory;
 
   try {
     authorUser = await User.create({
@@ -94,8 +95,18 @@ async function runTestSuite() {
       preferredCategories: ['Afrofuturism'],
     });
 
+    adminUser = await User.create({
+      name: 'Inkoma Admin',
+      email: adminEmail,
+      username: `admin_${timestamp}`,
+      password: 'Password123!',
+      role: 'admin',
+      isEmailVerified: true,
+    });
+
     const authorToken = jwt.sign({ id: authorUser._id.toString(), role: 'user' }, process.env.JWT_SECRET, { expiresIn: '1h' });
     const readerToken = jwt.sign({ id: readerUser._id.toString(), role: 'user' }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const adminToken = jwt.sign({ id: adminUser._id.toString(), role: 'admin' }, process.env.JWT_SECRET, { expiresIn: '1h' });
 
     testStory = await Story.create({
       title: `The Celestial Calabash ${timestamp}`,
@@ -410,7 +421,39 @@ async function runTestSuite() {
       throw new Error('Combined genre + author filter failed');
     }
 
-    console.log(' [11/11] CORS allowlist, RegExp escaping, and combined story filters verified.');
+    console.log(' [11/12] CORS allowlist, RegExp escaping, and combined story filters verified.');
+
+    // 12. Admin Overview & Analytics (GET /api/v1/admin/stats)
+    const resAdminUnauth = await fetch(`${baseUrl}/admin/stats`);
+    if (resAdminUnauth.status !== 401) {
+      throw new Error(`Expected 401 for unauthenticated /admin/stats, got ${resAdminUnauth.status}`);
+    }
+
+    const resAdminForbidden = await fetch(`${baseUrl}/admin/stats`, {
+      headers: { Authorization: `Bearer ${readerToken}` },
+    });
+    if (resAdminForbidden.status !== 403) {
+      throw new Error(`Expected 403 for non-admin /admin/stats, got ${resAdminForbidden.status}`);
+    }
+
+    const resAdminStats = await fetch(`${baseUrl}/admin/stats`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const statsJson = await resAdminStats.json();
+    if (
+      resAdminStats.status !== 200 ||
+      !statsJson.data?.users ||
+      statsJson.data.users.admins < 1 ||
+      !statsJson.data?.stories?.byStatus ||
+      !statsJson.data?.community ||
+      !statsJson.data?.donations ||
+      !statsJson.data?.supportTickets ||
+      statsJson.data?.system?.database !== 'connected'
+    ) {
+      throw new Error(`Admin stats returned unexpected payload: ${JSON.stringify(statsJson)}`);
+    }
+
+    console.log(' [12/12] Admin RBAC and GET /api/v1/admin/stats verified.');
 
     console.log('\n ALL P-STACK REFACTORS & REGRESSION TESTS PASSED! \n');
   } finally {
@@ -419,6 +462,7 @@ async function runTestSuite() {
       .map((id) => id.toString());
     if (authorUser) await User.deleteOne({ _id: authorUser._id });
     if (readerUser) await User.deleteOne({ _id: readerUser._id });
+    if (adminUser) await User.deleteOne({ _id: adminUser._id });
     if (testStory) await Story.deleteOne({ _id: testStory._id });
     if (importedStoryId) await Story.deleteOne({ _id: importedStoryId });
     if (autoTaggedStory) await Story.deleteOne({ _id: autoTaggedStory._id });
