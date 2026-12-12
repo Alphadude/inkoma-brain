@@ -220,6 +220,23 @@ const storySchema = new Schema<IStory>(
     featuredBy: {
       type: String,
     },
+    isSuspended: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    suspendedReason: {
+      type: String,
+      trim: true,
+      maxlength: [300, 'Suspension reason cannot exceed 300 characters'],
+    },
+    suspendedAt: {
+      type: Date,
+    },
+    suspendedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+    },
   },
   { timestamps: true }
 );

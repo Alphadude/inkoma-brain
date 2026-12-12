@@ -19,6 +19,8 @@ import {
   flushCacheSchema,
   adminOutboxQuerySchema,
   broadcastAnnouncementSchema,
+  suspendUserSchema,
+  suspendStorySchema,
 } from './schemas/admin.schema';
 
 const router = Router();
@@ -44,6 +46,7 @@ router.get('/users', validate(adminUsersQuerySchema, 'query'), adminController.g
 router.get('/users/:id', adminController.getUserById);
 router.patch('/users/:id/role', validate(updateUserRoleSchema), adminController.updateUserRole);
 router.patch('/users/:id/status', validate(updateUserStatusSchema), adminController.updateUserStatus);
+router.patch('/users/:id/suspend', validate(suspendUserSchema), adminController.suspendUser);
 router.post('/users/:id/badges', validate(awardBadgeSchema), adminController.awardBadge);
 router.delete('/users/:id/badges/:badgeId', adminController.revokeBadge);
 
@@ -58,6 +61,7 @@ router.get('/stories', validate(adminStoriesQuerySchema, 'query'), adminControll
 router.patch('/stories/:id/status', validate(updateStoryStatusSchema), adminController.updateStoryStatus);
 router.patch('/stories/:id/tags', validate(updateStoryTagsSchema), adminController.updateStoryTags);
 router.patch('/stories/:id/featured', validate(toggleStoryFeaturedSchema), adminController.toggleStoryFeatured);
+router.patch('/stories/:id/suspend', validate(suspendStorySchema), adminController.suspendStory);
 
 /**
  * Community & Comment Moderation

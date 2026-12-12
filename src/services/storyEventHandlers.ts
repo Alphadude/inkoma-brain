@@ -25,7 +25,7 @@ export const handleStoryPublished = async (payload: any): Promise<void> => {
     return;
   }
 
-  if (story.status && !['ongoing', 'completed'].includes(story.status)) {
+  if (story.isSuspended || (story.status && !['ongoing', 'completed'].includes(story.status))) {
     return;
   }
 
@@ -51,7 +51,7 @@ export const handleChapterPublished = async (payload: any): Promise<void> => {
     return;
   }
 
-  if (story.status && !['ongoing', 'completed'].includes(story.status)) {
+  if (story.isSuspended || (story.status && !['ongoing', 'completed'].includes(story.status))) {
     return;
   }
 

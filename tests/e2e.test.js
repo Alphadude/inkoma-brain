@@ -1074,6 +1074,163 @@ async function runTestSuite() {
 
     console.log(' [18/18] Admin Breach Resistance & Security Guards (401/403, forged JWT, mass-assignment, self-verify block, suspension) verified.');
 
+    // 19. Admin User Blocking/Suspension & Story Suspension (Public Invisibility)
+    const testStoryIdStr = testStory._id.toString();
+
+    // A. Non-admin cannot suspend a story or user
+    const resNonAdminSuspendStory = await fetch(`${baseUrl}/admin/stories/${testStoryIdStr}/suspend`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${readerToken}` },
+      body: JSON.stringify({ isSuspended: true, reason: 'Attempt' }),
+    });
+    const resNonAdminSuspendUser = await fetch(`${baseUrl}/admin/users/${authorUser._id}/suspend`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${readerToken}` },
+      body: JSON.stringify({ isSuspended: true, reason: 'Attempt' }),
+    });
+    if (resNonAdminSuspendStory.status !== 403 || resNonAdminSuspendUser.status !== 403) {
+      throw new Error('Expected 403 for non-admin calling suspend endpoints');
+    }
+
+    // B. Admin suspends testStory -> completely hidden from all public routes & author cannot edit/republish
+    const resSuspendStory = await fetch(`${baseUrl}/admin/stories/${testStoryIdStr}/suspend`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ isSuspended: true, reason: 'Copyright review' }),
+    });
+    if (resSuspendStory.status !== 200) {
+      throw new Error(`Admin suspend story failed: ${resSuspendStory.status}`);
+    }
+
+    const [
+      resPubStoryDetail,
+      resPubStoriesList,
+      resPubHomeFeed,
+      resPubTrending,
+      resPubHighest,
+      resPubSecRecent,
+      resPubComments,
+      resAuthorEditSuspended,
+      resAdminSuspendedList,
+    ] = await Promise.all([
+      fetch(`${baseUrl}/stories/${testStoryIdStr}`),
+      fetch(`${baseUrl}/stories?limit=100`),
+      fetch(`${baseUrl}/stories/feed/home`),
+      fetch(`${baseUrl}/stories/trending`),
+      fetch(`${baseUrl}/stories/highest-rated`),
+      fetch(`${baseUrl}/sections/recently-updated`),
+      fetch(`${baseUrl}/stories/${testStoryIdStr}/comments`),
+      fetch(`${baseUrl}/stories/${testStoryIdStr}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authorToken}` },
+        body: JSON.stringify({ status: 'ongoing' }),
+      }),
+      fetch(`${baseUrl}/admin/stories?isSuspended=true`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }),
+    ]);
+
+    const pubStoriesJson = await resPubStoriesList.json();
+    const pubHomeJson = await resPubHomeFeed.json();
+    const pubTrendingJson = await resPubTrending.json();
+    const pubHighestJson = await resPubHighest.json();
+    const pubSecRecentJson = await resPubSecRecent.json();
+    const adminSuspStoriesJson = await resAdminSuspendedList.json();
+
+    const homeContainsStory = (arr) => (arr || []).some((s) => (s.id || s._id?.toString()) === testStoryIdStr);
+    if (
+      resPubStoryDetail.status !== 404 ||
+      resPubComments.status !== 404 ||
+      resAuthorEditSuspended.status !== 403 ||
+      homeContainsStory(pubStoriesJson.data?.stories) ||
+      homeContainsStory(pubHomeJson.data?.featured) ||
+      homeContainsStory(pubHomeJson.data?.recommended) ||
+      homeContainsStory(pubHomeJson.data?.newReleases) ||
+      homeContainsStory(pubHomeJson.data?.recentlyUpdated) ||
+      homeContainsStory(pubTrendingJson.data?.stories) ||
+      homeContainsStory(pubHighestJson.data?.stories) ||
+      homeContainsStory(pubSecRecentJson.data?.stories) ||
+      !homeContainsStory(adminSuspStoriesJson.data?.stories)
+    ) {
+      throw new Error('Suspended story leaked into public endpoint or missed admin suspended filter');
+    }
+
+    // Unsuspend testStory -> visible again
+    const resUnsuspendStory = await fetch(`${baseUrl}/admin/stories/${testStoryIdStr}/suspend`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ isSuspended: false }),
+    });
+    const resRestoredStory = await fetch(`${baseUrl}/stories/${testStoryIdStr}`);
+    if (resUnsuspendStory.status !== 200 || resRestoredStory.status !== 200) {
+      throw new Error('Admin unsuspend story did not restore public access');
+    }
+
+    // C. Admin blocks/suspends authorUser -> user profile, top authors, discussions, and their stories disappear publicly
+    const resSuspendAuthor = await fetch(`${baseUrl}/admin/users/${authorUser._id}/suspend`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ isSuspended: true, reason: 'Community policy violation' }),
+    });
+    if (resSuspendAuthor.status !== 200) {
+      throw new Error(`Admin suspend user failed: ${resSuspendAuthor.status}`);
+    }
+
+    const [
+      resAuthorMeBlocked,
+      resAuthorPubProfile,
+      resAuthorSupport,
+      resTopAuthors,
+      resHomeAfterUserBlock,
+      resStoryAfterUserBlock,
+      resDiscussionsAfterBlock,
+    ] = await Promise.all([
+      fetch(`${baseUrl}/users/me`, { headers: { Authorization: `Bearer ${authorToken}` } }),
+      fetch(`${baseUrl}/users/profile/${authorUser.username}`),
+      fetch(`${baseUrl}/users/support/${authorUser._id}`),
+      fetch(`${baseUrl}/users/top-authors`),
+      fetch(`${baseUrl}/stories/feed/home`),
+      fetch(`${baseUrl}/stories/${testStoryIdStr}`),
+      fetch(`${baseUrl}/community/discussions?limit=50`),
+    ]);
+
+    const topAuthorsJson = await resTopAuthors.json();
+    const homeAfterBlockJson = await resHomeAfterUserBlock.json();
+    const discAfterBlockJson = await resDiscussionsAfterBlock.json();
+    const authorIdStr = authorUser._id.toString();
+
+    if (
+      resAuthorMeBlocked.status !== 403 ||
+      resAuthorPubProfile.status !== 404 ||
+      resAuthorSupport.status !== 404 ||
+      resStoryAfterUserBlock.status !== 404 ||
+      (topAuthorsJson.data?.authors || []).some((a) => a.id === authorIdStr) ||
+      (homeAfterBlockJson.data?.topAuthors || []).some((a) => a.id === authorIdStr) ||
+      homeContainsStory(homeAfterBlockJson.data?.recentlyUpdated) ||
+      homeContainsStory(homeAfterBlockJson.data?.newReleases) ||
+      (discAfterBlockJson.data?.discussions || []).some((d) => d.author?.id === authorIdStr)
+    ) {
+      throw new Error('Suspended/blocked user or their stories/discussions still visible publicly');
+    }
+
+    // Unblock authorUser -> restored
+    const resUnblockAuthor = await fetch(`${baseUrl}/admin/users/${authorUser._id}/suspend`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ isSuspended: false }),
+    });
+    const resRestoredProfile = await fetch(`${baseUrl}/users/profile/${authorUser.username}`);
+    const resRestoredAuthorStory = await fetch(`${baseUrl}/stories/${testStoryIdStr}`);
+    if (
+      resUnblockAuthor.status !== 200 ||
+      resRestoredProfile.status !== 200 ||
+      resRestoredAuthorStory.status !== 200
+    ) {
+      throw new Error('Admin unblock user did not restore public profile/stories');
+    }
+
+    console.log(' [19/19] Admin User Block/Suspend & Story Suspension (full public invisibility) verified.');
+
     console.log('\n ALL P-STACK REFACTORS & REGRESSION TESTS PASSED! \n');
   } finally {
     const storyIds = [testStory?._id, importedStoryId, autoTaggedStory?._id, largeBodyStory?._id]

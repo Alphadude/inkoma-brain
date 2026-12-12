@@ -3,6 +3,7 @@ import User from '../models/user.model';
 import Story from '../models/story.model';
 import ApiError from '../utils/ApiError';
 import { escapeRegex } from '../utils/regex';
+import { getSuspendedAuthorIds } from '../utils/visibility';
 import { createNotification } from './notification.service';
 import {
   IUser,
@@ -145,8 +146,17 @@ export const updateNotifications = async (
  * Retrieves top authors ranked by cumulative story reads.
  */
 export const getTopAuthors = async (limit: number = 10): Promise<any[]> => {
+  const suspendedAuthorIds = await getSuspendedAuthorIds();
+  const matchStage: Record<string, any> = {
+    status: { $in: ['ongoing', 'completed'] },
+    isSuspended: { $ne: true },
+  };
+  if (suspendedAuthorIds.length > 0) {
+    matchStage.author = { $nin: suspendedAuthorIds };
+  }
+
   const authorsAgg = await Story.aggregate([
-    { $match: { status: { $in: ['ongoing', 'completed'] } } },
+    { $match: matchStage },
     {
       $group: {
         _id: '$author',
@@ -496,13 +506,13 @@ export const getPublicProfile = async (
     });
   }
 
-  if (!user) {
+  if (!user || user.isSuspended) {
     throw new ApiError(404, 'Storyteller not found');
   }
 
   // Aggregate author writing statistics
   const statsAgg = await Story.aggregate([
-    { $match: { author: user._id } },
+    { $match: { author: user._id, isSuspended: { $ne: true } } },
     {
       $group: {
         _id: null,
@@ -598,7 +608,7 @@ export const followUser = async (
   }
 
   const target = await User.findById(targetUserId);
-  if (!target) {
+  if (!target || target.isSuspended) {
     throw new ApiError(404, 'User not found');
   }
 
@@ -656,7 +666,7 @@ export const unfollowUser = async (
   targetUserId: string
 ): Promise<void> => {
   const target = await User.findById(targetUserId);
-  if (!target) {
+  if (!target || target.isSuspended) {
     throw new ApiError(404, 'User not found');
   }
 
@@ -692,7 +702,7 @@ export const getFollowStatus = async (
   targetUserId: string
 ): Promise<{ isFollowing: boolean }> => {
   const target = await User.findById(targetUserId);
-  if (!target) {
+  if (!target || target.isSuspended) {
     throw new ApiError(404, 'User not found');
   }
 
@@ -712,7 +722,7 @@ export const getAuthorSupport = async (usernameOrId: string): Promise<any> => {
     : { username: usernameOrId.toLowerCase() };
 
   const user = await User.findOne(query);
-  if (!user) {
+  if (!user || user.isSuspended) {
     throw new ApiError(404, 'Storyteller not found');
   }
 
@@ -761,7 +771,7 @@ export const getFollowers = async (
       : { username: username.toLowerCase() }
   );
 
-  if (!targetUser) {
+  if (!targetUser || targetUser.isSuspended) {
     throw new ApiError(404, 'User not found');
   }
 
@@ -770,7 +780,7 @@ export const getFollowers = async (
   const skip = (page - 1) * limit;
 
   const followerIds = targetUser.followers || [];
-  const filter: any = { _id: { $in: followerIds } };
+  const filter: any = { _id: { $in: followerIds }, isSuspended: { $ne: true } };
 
   if (options.search && options.search.trim()) {
     const regex = new RegExp(escapeRegex(options.search.trim()), 'i');
@@ -843,7 +853,7 @@ export const getFollowing = async (
       : { username: username.toLowerCase() }
   );
 
-  if (!targetUser) {
+  if (!targetUser || targetUser.isSuspended) {
     throw new ApiError(404, 'User not found');
   }
 
@@ -852,7 +862,7 @@ export const getFollowing = async (
   const skip = (page - 1) * limit;
 
   const followingIds = targetUser.following || [];
-  const filter: any = { _id: { $in: followingIds } };
+  const filter: any = { _id: { $in: followingIds }, isSuspended: { $ne: true } };
 
   if (options.search && options.search.trim()) {
     const regex = new RegExp(escapeRegex(options.search.trim()), 'i');

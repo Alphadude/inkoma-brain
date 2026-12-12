@@ -263,3 +263,41 @@ export const broadcastAnnouncement = asyncHandler(async (req: Request, res: Resp
     )
   );
 });
+
+/**
+ * PATCH /api/v1/admin/users/:id/suspend
+ * Block/suspend or unblock/unsuspend a user account (Admin only).
+ */
+export const suspendUser = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const user = await adminService.suspendAdminUser(
+    req.params['id']!,
+    req.user!._id.toString(),
+    req.body
+  );
+  res.status(200).json(
+    new ApiResponse(
+      200,
+      { user },
+      user.isSuspended ? 'User suspended and hidden from public view' : 'User unsuspended successfully'
+    )
+  );
+});
+
+/**
+ * PATCH /api/v1/admin/stories/:id/suspend
+ * Suspend or unsuspend a story so it is hidden from all public views (Admin only).
+ */
+export const suspendStory = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const story = await adminService.suspendAdminStory(
+    req.params['id']!,
+    req.user!._id.toString(),
+    req.body
+  );
+  res.status(200).json(
+    new ApiResponse(
+      200,
+      { story },
+      story.isSuspended ? 'Story suspended and hidden from public view' : 'Story unsuspended successfully'
+    )
+  );
+});

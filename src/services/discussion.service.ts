@@ -3,6 +3,7 @@ import Discussion from '../models/discussion.model';
 import User from '../models/user.model';
 import ApiError from '../utils/ApiError';
 import { escapeRegex } from '../utils/regex';
+import { getSuspendedAuthorIds } from '../utils/visibility';
 import {
   CreateDiscussionInput,
   DiscussionQueryParams,
@@ -27,6 +28,10 @@ export const getDiscussions = async (
   const skip = (page - 1) * limit;
 
   const filter: any = {};
+  const suspendedAuthorIds = await getSuspendedAuthorIds();
+  if (suspendedAuthorIds.length > 0) {
+    filter.author = { $nin: suspendedAuthorIds };
+  }
   if (params.tradition && params.tradition !== 'all' && params.tradition !== 'All') {
     filter.tradition = { $regex: new RegExp(`^${escapeRegex(params.tradition.trim())}$`, 'i') };
   }
@@ -95,6 +100,11 @@ export const getDiscussionById = async (
 
   const discussion = await Discussion.findById(id).lean();
   if (!discussion) {
+    throw new ApiError(404, 'Discussion not found');
+  }
+
+  const author = await User.findById(discussion.author).select('isSuspended').lean();
+  if (author?.isSuspended) {
     throw new ApiError(404, 'Discussion not found');
   }
 

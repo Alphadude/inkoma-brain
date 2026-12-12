@@ -4,6 +4,7 @@ import User from '../models/user.model';
 import ApiError from '../utils/ApiError';
 import logger from '../utils/logger';
 import { escapeRegex } from '../utils/regex';
+import { getPublicStoryVisibilityFilter } from '../utils/visibility';
 import cacheService from './cache.service';
 import { publishEvent } from './outbox.service';
 import { getUserRecommendations } from './recommendation.service';
@@ -142,6 +143,11 @@ export const getStories = async (
   }
 
   const andConditions: Record<string, any>[] = [];
+  const visibilityFilter = await getPublicStoryVisibilityFilter();
+  query.isSuspended = visibilityFilter.isSuspended;
+  if (visibilityFilter.author) {
+    andConditions.push({ author: visibilityFilter.author });
+  }
 
   const genreFilter = params.genre || params.mainGenre;
   if (genreFilter && genreFilter !== 'all') {
@@ -246,7 +252,12 @@ export const getStoryByIdOrSlug = async (
     : { slug: idOrSlug.toLowerCase() };
 
   const story = await Story.findOne(query);
-  if (!story) {
+  if (!story || story.isSuspended) {
+    throw new ApiError(404, 'Story not found');
+  }
+
+  const author = await User.findById(story.author).select('isSuspended').lean();
+  if (author?.isSuspended) {
     throw new ApiError(404, 'Story not found');
   }
 
@@ -274,6 +285,10 @@ export const updateStory = async (
 
   if (story.author.toString() !== userId && userRole !== 'admin') {
     throw new ApiError(403, 'You do not have permission to modify this story');
+  }
+
+  if (story.isSuspended && userRole !== 'admin') {
+    throw new ApiError(403, 'This story has been suspended by an administrator and cannot be modified');
   }
 
   // If title changed, update slug
@@ -396,6 +411,10 @@ export const addChapterToStory = async (
     throw new ApiError(403, 'You do not have permission to modify this story');
   }
 
+  if (story.isSuspended && userRole !== 'admin') {
+    throw new ApiError(403, 'This story has been suspended by an administrator and cannot be modified');
+  }
+
   const nextChapterNumber = chapterInput.chapterNumber || story.chapters.length + 1;
   const wordCount = chapterInput.content?.trim().split(/\s+/).length || 0;
   const estimatedReadTime =
@@ -480,7 +499,11 @@ export const getTrendingStories = async (limit: number = 10): Promise<any[]> => 
     return cached;
   }
 
-  const stories = await Story.find({ status: { $in: ['ongoing', 'completed'] } })
+  const visibilityFilter = await getPublicStoryVisibilityFilter();
+  const stories = await Story.find({
+    status: { $in: ['ongoing', 'completed'] },
+    ...visibilityFilter,
+  })
     .sort({ readsCount: -1, likesCount: -1, updatedAt: -1 })
     .limit(limit);
 
@@ -505,7 +528,11 @@ export const getHighestRatedStories = async (limit: number = 10): Promise<any[]>
     return cached;
   }
 
-  const stories = await Story.find({ status: { $in: ['ongoing', 'completed'] } })
+  const visibilityFilter = await getPublicStoryVisibilityFilter();
+  const stories = await Story.find({
+    status: { $in: ['ongoing', 'completed'] },
+    ...visibilityFilter,
+  })
     .sort({ likesCount: -1, readsCount: -1 })
     .limit(limit);
 
@@ -529,8 +556,9 @@ export const getTraditionsWithCounts = async (): Promise<any[]> => {
     return cached;
   }
 
+  const visibilityFilter = await getPublicStoryVisibilityFilter();
   const counts = await Story.aggregate([
-    { $match: { status: { $in: ['ongoing', 'completed'] } } },
+    { $match: { status: { $in: ['ongoing', 'completed'] }, ...visibilityFilter } },
     { $group: { _id: '$tradition', count: { $sum: 1 } } },
   ]);
 
@@ -685,8 +713,10 @@ const hydrateCachedStories = async (
   const ids = await readCachedStoryIds(key, limit);
   if (ids.length < limit) return [];
 
+  const visibilityFilter = await getPublicStoryVisibilityFilter();
   const stories = await Story.find({
     ...PUBLISHED_FILTER,
+    ...visibilityFilter,
     ...extraFilter,
     _id: { $in: ids },
   }).lean();
@@ -725,8 +755,10 @@ export const getFeaturedStories = async (limit: number = 10): Promise<any[]> => 
     return cached;
   }
 
+  const visibilityFilter = await getPublicStoryVisibilityFilter();
   const stories = await Story.find({
     ...PUBLISHED_FILTER,
+    ...visibilityFilter,
     featured: true,
   })
     .sort({ featuredAt: -1, createdAt: -1 })
@@ -746,7 +778,8 @@ export const getFeaturedStories = async (limit: number = 10): Promise<any[]> => 
  * - Falls back to trending stories for cold start or anonymous users.
  */
 export const getRecommendedStories = async (userId?: string, limit: number = 4): Promise<any[]> => {
-  const baseQuery: Record<string, any> = { ...PUBLISHED_FILTER };
+  const visibilityFilter = await getPublicStoryVisibilityFilter();
+  const baseQuery: Record<string, any> = { ...PUBLISHED_FILTER, ...visibilityFilter };
 
   if (userId) {
     try {
@@ -792,8 +825,10 @@ export const getNewReleases = async (limit: number = 6): Promise<any[]> => {
     return cached;
   }
 
+  const visibilityFilter = await getPublicStoryVisibilityFilter();
   const stories = await Story.find({
     ...PUBLISHED_FILTER,
+    ...visibilityFilter,
     tags: { $in: ['New Release'] },
   })
     .sort({ publishedAt: -1, createdAt: -1 })
@@ -818,7 +853,8 @@ export const getRecentlyUpdated = async (limit: number = 10): Promise<any[]> => 
     return cached;
   }
 
-  const stories = await Story.find(PUBLISHED_FILTER)
+  const visibilityFilter = await getPublicStoryVisibilityFilter();
+  const stories = await Story.find({ ...PUBLISHED_FILTER, ...visibilityFilter })
     .sort({ lastActivityAt: -1, updatedAt: -1 })
     .limit(limit)
     .lean();
@@ -846,7 +882,8 @@ export const getHomeFeed = async (
   recentlyUpdated: any[];
   topAuthors: any[];
 }> => {
-  const publishedFilter = { status: { $in: ['ongoing', 'completed'] } };
+  const visibilityFilter = await getPublicStoryVisibilityFilter();
+  const publishedFilter = { status: { $in: ['ongoing', 'completed'] }, ...visibilityFilter };
 
   // Determine user's preferred category or default
   let preferredCategoryName = 'Folklore & Mythology';
@@ -881,7 +918,7 @@ export const getHomeFeed = async (
     getRecommendedStories(userId, 4),
     getNewReleases(6),
     getRecentlyUpdated(4),
-    User.find()
+    User.find({ isSuspended: { $ne: true } })
       .select('name username penName avatarUrl traditionSpecialty followers followersCount')
       .sort({ followersCount: -1, createdAt: -1 })
       .limit(4)

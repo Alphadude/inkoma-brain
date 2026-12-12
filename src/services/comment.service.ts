@@ -25,7 +25,12 @@ export const getComments = async (
     isObjectId ? { $or: [{ _id: storyIdOrSlug }, { slug: storyIdOrSlug }] } : { slug: storyIdOrSlug }
   );
 
-  if (!story) {
+  if (!story || story.isSuspended) {
+    throw new ApiError(404, 'Story not found');
+  }
+
+  const storyAuthor = await User.findById(story.author).select('isSuspended').lean();
+  if (storyAuthor?.isSuspended) {
     throw new ApiError(404, 'Story not found');
   }
 
@@ -120,7 +125,9 @@ export const createComment = async (
   ]);
 
   if (!user) throw new ApiError(404, 'User not found');
-  if (!story) throw new ApiError(404, 'Story not found');
+  if (!story || story.isSuspended) throw new ApiError(404, 'Story not found');
+  const storyAuthor = await User.findById(story.author).select('isSuspended').lean();
+  if (storyAuthor?.isSuspended) throw new ApiError(404, 'Story not found');
 
   if (!input.content || !input.content.trim()) {
     throw new ApiError(400, 'Comment content cannot be empty');

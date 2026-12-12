@@ -34,6 +34,7 @@ export const adminStoriesQuerySchema = Joi.object({
   search: Joi.string().trim().allow('').optional(),
   status: Joi.string().valid('draft', 'ongoing', 'completed').optional(),
   featured: Joi.boolean().optional(),
+  isSuspended: Joi.boolean().optional(),
   tradition: Joi.string().trim().optional(),
   mainGenre: Joi.string().trim().optional(),
   author: Joi.string().trim().optional(),
@@ -110,4 +111,16 @@ export const broadcastAnnouncementSchema = Joi.object({
   message: Joi.string().trim().min(2).max(1000).required(),
   link: Joi.string().trim().max(300).allow('').optional(),
   audience: Joi.string().valid('all', 'verified', 'authors', 'admins').default('all'),
+});
+
+export const suspendUserSchema = Joi.object({
+  isSuspended: Joi.boolean().required(),
+  reason: Joi.string().trim().max(300).allow('').optional(),
+  suspendedReason: Joi.string().trim().max(300).allow('').optional(),
+});
+
+export const suspendStorySchema = Joi.object({
+  isSuspended: Joi.boolean().required(),
+  reason: Joi.string().trim().max(300).allow('').optional(),
+  suspendedReason: Joi.string().trim().max(300).allow('').optional(),
 });

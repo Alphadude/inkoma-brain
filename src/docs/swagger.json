@@ -3271,6 +3271,56 @@
         }
       }
     },
+    "/admin/users/{id}/suspend": {
+      "patch": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Block/suspend or unblock/unsuspend a user account and hide them + their stories from public view (Admin only)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "isSuspended"
+                ],
+                "properties": {
+                  "isSuspended": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "User suspension status updated"
+          }
+        }
+      }
+    },
     "/admin/users/{id}/badges": {
       "post": {
         "tags": [
@@ -3470,6 +3520,59 @@
         "responses": {
           "200": {
             "description": "Stories fetched successfully"
+          }
+        }
+      }
+    },
+    "/admin/stories/{id}/suspend": {
+      "patch": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Suspend or unsuspend a story so it is hidden from all public listings and endpoints (Admin only)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "isSuspended"
+                ],
+                "properties": {
+                  "isSuspended": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Story suspension status updated"
+          },
+          "404": {
+            "description": "Story not found"
           }
         }
       }

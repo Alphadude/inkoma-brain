@@ -443,7 +443,24 @@ export const updateUserStatus = async (
   }
 
   await user.save({ validateBeforeSave: false });
+  if (typeof payload.isSuspended === 'boolean') {
+    await invalidateAllStoryFeedCaches();
+  }
   return user;
+};
+
+/**
+ * Convenience wrapper to block/suspend or unblock/unsuspend a user account.
+ */
+export const suspendAdminUser = async (
+  targetUserId: string,
+  actorUserId: string,
+  payload: { isSuspended: boolean; reason?: string; suspendedReason?: string }
+): Promise<any> => {
+  return updateUserStatus(targetUserId, actorUserId, {
+    isSuspended: payload.isSuspended,
+    suspendedReason: payload.reason ?? payload.suspendedReason,
+  });
 };
 
 /**
@@ -535,6 +552,7 @@ export interface AdminStoriesQuery {
   search?: string;
   status?: StoryStatus;
   featured?: boolean;
+  isSuspended?: boolean;
   tradition?: string;
   mainGenre?: string;
   author?: string;
@@ -561,6 +579,9 @@ export const listAdminStories = async (
   if (params.status) filter.status = params.status;
   if (typeof params.featured === 'boolean') {
     filter.featured = params.featured ? true : { $ne: true };
+  }
+  if (typeof params.isSuspended === 'boolean') {
+    filter.isSuspended = params.isSuspended ? true : { $ne: true };
   }
   if (params.tradition) {
     filter.tradition = new RegExp(`^${escapeRegex(params.tradition)}$`, 'i');
@@ -604,7 +625,7 @@ export const listAdminStories = async (
   const [stories, total] = await Promise.all([
     Story.find(filter)
       .select(
-        'title slug coverImage mainGenre subGenres tradition tags status featured featuredAt author authorName authorPenName totalChapters estimatedReadTime readsCount likesCount bookmarksCount commentsCount publishedAt createdAt updatedAt'
+        'title slug coverImage mainGenre subGenres tradition tags status featured featuredAt isSuspended suspendedReason suspendedAt author authorName authorPenName totalChapters estimatedReadTime readsCount likesCount bookmarksCount commentsCount publishedAt createdAt updatedAt'
       )
       .sort(sort)
       .skip(skip)
@@ -1240,18 +1261,81 @@ export const broadcastAdminAnnouncement = async (
   };
 };
 
+/**
+ * Suspends or unsuspends a story so it is completely hidden from all public listings and endpoints.
+ */
+export const suspendAdminStory = async (
+  storyId: string,
+  actorUserId: string,
+  payload: { isSuspended: boolean; reason?: string; suspendedReason?: string }
+): Promise<any> => {
+  if (!Types.ObjectId.isValid(storyId)) {
+    throw new ApiError(400, 'Invalid story ID');
+  }
+
+  const story = await Story.findById(storyId);
+  if (!story) {
+    throw new ApiError(404, 'Story not found');
+  }
+
+  const reason = (payload.reason ?? payload.suspendedReason)?.trim();
+  story.isSuspended = payload.isSuspended;
+  story.suspendedReason = payload.isSuspended
+    ? reason || 'Suspended by administrator'
+    : undefined;
+  story.suspendedAt = payload.isSuspended ? new Date() : undefined;
+  story.suspendedBy = payload.isSuspended ? new Types.ObjectId(actorUserId) : undefined;
+
+  await story.save({ validateBeforeSave: false });
+  await invalidateAllStoryFeedCaches();
+
+  await publishEvent(payload.isSuspended ? STORY_UNPUBLISHED : STORY_UPDATED, {
+    storyId: story._id.toString(),
+    title: story.title,
+    status: story.status,
+  });
+
+  if (story.author) {
+    try {
+      const reasonSuffix = payload.isSuspended && story.suspendedReason
+        ? ` Reason: ${story.suspendedReason}`
+        : '';
+      await createNotification({
+        recipient: story.author,
+        actor: actorUserId,
+        actorName: 'Inkoma Editorial',
+        type: 'system',
+        title: payload.isSuspended
+          ? `Story Suspended: ${story.title}`
+          : `Story Reinstated: ${story.title}`,
+        message: payload.isSuspended
+          ? `Your story "${story.title}" has been suspended and hidden from public view.${reasonSuffix}`
+          : `Your story "${story.title}" suspension has been lifted and it is visible again.`,
+        link: `/story/${story.slug || story._id}`,
+        metadata: { storyId: story._id, isSuspended: payload.isSuspended },
+      });
+    } catch {
+      // Non-blocking notification
+    }
+  }
+
+  return story;
+};
+
 export default {
   getPlatformStats,
   listUsers,
   getUserDetail,
   updateUserRole,
   updateUserStatus,
+  suspendAdminUser,
   awardUserBadge,
   revokeUserBadge,
   listAdminStories,
   updateAdminStoryStatus,
   updateAdminStoryTags,
   toggleAdminStoryFeatured,
+  suspendAdminStory,
   deleteAdminComment,
   deleteAdminDiscussion,
   pinAdminDiscussion,

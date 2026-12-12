@@ -63,6 +63,10 @@ export interface IStory extends Document {
   featured?: boolean;
   featuredAt?: Date;
   featuredBy?: string;
+  isSuspended?: boolean;
+  suspendedReason?: string;
+  suspendedAt?: Date;
+  suspendedBy?: Types.ObjectId;
 }
 
 export interface CreateChapterInput {

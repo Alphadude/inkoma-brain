@@ -3,6 +3,7 @@ import User from '../models/user.model';
 import UserRecommendation from '../models/userRecommendation.model';
 import logger from '../utils/logger';
 import { escapeRegex } from '../utils/regex';
+import { getPublicStoryVisibilityFilter } from '../utils/visibility';
 
 const TRENDING_WINDOW_DAYS = 7;
 const DEFAULT_LIMIT = 4;
@@ -34,8 +35,10 @@ export const computeStoryScore = (story: any, now: Date = new Date()): number =>
  */
 export const getTrendingPool = async (limit: number = 50): Promise<any[]> => {
   const since = new Date(Date.now() - TRENDING_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const visibilityFilter = await getPublicStoryVisibilityFilter();
   const stories = await Story.find({
     ...PUBLISHED_FILTER,
+    ...visibilityFilter,
     publishedAt: { $gte: since },
   })
     .sort({ readsCount: -1, likesCount: -1, publishedAt: -1 })
@@ -62,10 +65,13 @@ export const generateUserRecommendations = async (
 
   const candidates: any[] = [];
 
+  const visibilityFilter = await getPublicStoryVisibilityFilter();
+
   if (preferredCategory) {
     const prefRe = new RegExp(`^${escapeRegex(preferredCategory)}$`, 'i');
     const personalized = await Story.find({
       ...PUBLISHED_FILTER,
+      ...visibilityFilter,
       $or: [
         { mainGenre: prefRe },
         { subGenres: prefRe },
