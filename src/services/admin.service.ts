@@ -12,6 +12,8 @@ import cacheService from './cache.service';
 import { createNotification } from './notification.service';
 import { publishEvent } from './outbox.service';
 import { invalidateAllStoryFeedCaches, setStoryFeatured } from './story.service';
+import { deleteComment as deleteCommentByRole } from './comment.service';
+import { deleteDiscussion as deleteDiscussionByRole } from './discussion.service';
 import { STORY_PUBLISHED, STORY_UNPUBLISHED, STORY_UPDATED } from '../events/types';
 import { UserRole } from '../interfaces/user.interface';
 import { StoryStatus } from '../interfaces/story.interface';
@@ -742,6 +744,50 @@ export const updateAdminStoryTags = async (
 
 export const toggleAdminStoryFeatured = setStoryFeatured;
 
+/**
+ * Deletes any story comment (and its child replies) as an admin moderator.
+ */
+export const deleteAdminComment = async (
+  adminId: string,
+  commentId: string
+): Promise<void> => {
+  await deleteCommentByRole(adminId, commentId, 'admin');
+};
+
+/**
+ * Deletes any Community Lore Agora discussion thread as an admin moderator.
+ */
+export const deleteAdminDiscussion = async (
+  adminId: string,
+  discussionId: string
+): Promise<void> => {
+  await deleteDiscussionByRole(adminId, discussionId, 'admin');
+};
+
+/**
+ * Pins or unpins a Community Lore Agora discussion thread (Admin only).
+ */
+export const pinAdminDiscussion = async (
+  discussionId: string,
+  isPinned: boolean
+): Promise<any> => {
+  if (!Types.ObjectId.isValid(discussionId)) {
+    throw new ApiError(400, 'Invalid discussion ID');
+  }
+
+  const discussion = await Discussion.findByIdAndUpdate(
+    discussionId,
+    { isPinned },
+    { new: true }
+  );
+
+  if (!discussion) {
+    throw new ApiError(404, 'Discussion not found');
+  }
+
+  return discussion;
+};
+
 export default {
   getPlatformStats,
   listUsers,
@@ -754,4 +800,7 @@ export default {
   updateAdminStoryStatus,
   updateAdminStoryTags,
   toggleAdminStoryFeatured,
+  deleteAdminComment,
+  deleteAdminDiscussion,
+  pinAdminDiscussion,
 };

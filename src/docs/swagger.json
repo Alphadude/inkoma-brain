@@ -3638,6 +3638,117 @@
           }
         }
       }
+    },
+    "/admin/comments/{commentId}": {
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Delete an abusive comment and its child replies (Admin only)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "commentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Comment deleted successfully"
+          },
+          "404": {
+            "description": "Comment not found"
+          }
+        }
+      }
+    },
+    "/admin/discussions/{id}": {
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Delete an inappropriate Community Lore Agora discussion (Admin only)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Discussion deleted successfully"
+          },
+          "404": {
+            "description": "Discussion not found"
+          }
+        }
+      }
+    },
+    "/admin/discussions/{id}/pin": {
+      "patch": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Pin or unpin a Community Lore Agora discussion (Admin only)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "isPinned"
+                ],
+                "properties": {
+                  "isPinned": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Discussion pin status updated"
+          },
+          "404": {
+            "description": "Discussion not found"
+          }
+        }
+      }
     }
   },
   "components": {

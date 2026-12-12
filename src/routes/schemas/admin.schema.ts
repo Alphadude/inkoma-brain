@@ -54,3 +54,7 @@ export const updateStoryTagsSchema = Joi.object({
 export const toggleStoryFeaturedSchema = Joi.object({
   featured: Joi.boolean().required(),
 });
+
+export const pinDiscussionSchema = Joi.object({
+  isPinned: Joi.boolean().required(),
+});

@@ -36,7 +36,7 @@ export const getDiscussions = async (
     filter.$or = [{ title: regex }, { content: regex }, { tags: regex }];
   }
 
-  const sort: any = {};
+  const sort: any = { isPinned: -1 };
   if (params.sortBy === 'popular') {
     sort.likesCount = -1;
     sort.createdAt = -1;
@@ -293,14 +293,19 @@ export const likeDiscussion = async (
  */
 export const deleteDiscussion = async (
   userId: string,
-  discussionId: string
+  discussionId: string,
+  userRole: string = 'user'
 ): Promise<void> => {
+  if (!Types.ObjectId.isValid(discussionId)) {
+    throw new ApiError(400, 'Invalid discussion ID');
+  }
+
   const discussion = await Discussion.findById(discussionId);
   if (!discussion) {
     throw new ApiError(404, 'Discussion not found');
   }
 
-  if (discussion.author.toString() !== userId) {
+  if (userRole !== 'admin' && discussion.author.toString() !== userId) {
     throw new ApiError(403, 'You are not authorized to delete this discussion');
   }
 

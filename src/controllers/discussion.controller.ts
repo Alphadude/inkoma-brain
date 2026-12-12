@@ -76,12 +76,13 @@ export const likeDiscussion = asyncHandler(async (req: Request, res: Response): 
 
 /**
  * DELETE /api/v1/community/discussions/:id
- * Delete a discussion thread (Protected: author only).
+ * Delete a discussion thread (Protected: author or admin).
  */
 export const deleteDiscussion = asyncHandler(async (req: Request, res: Response): Promise<void> => {
   await discussionService.deleteDiscussion(
     req.user!._id.toString(),
-    req.params['id']!
+    req.params['id']!,
+    req.user!.role
   );
 
   res.status(200).json(new ApiResponse(200, null, 'Discussion deleted successfully'));

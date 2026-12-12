@@ -11,6 +11,7 @@ import {
   updateStoryStatusSchema,
   updateStoryTagsSchema,
   toggleStoryFeaturedSchema,
+  pinDiscussionSchema,
 } from './schemas/admin.schema';
 
 const router = Router();
@@ -50,5 +51,15 @@ router.get('/stories', validate(adminStoriesQuerySchema, 'query'), adminControll
 router.patch('/stories/:id/status', validate(updateStoryStatusSchema), adminController.updateStoryStatus);
 router.patch('/stories/:id/tags', validate(updateStoryTagsSchema), adminController.updateStoryTags);
 router.patch('/stories/:id/featured', validate(toggleStoryFeaturedSchema), adminController.toggleStoryFeatured);
+
+/**
+ * Community & Comment Moderation
+ * @route   DELETE /api/v1/admin/comments/:commentId  — Remove abusive comment & replies (Admin only)
+ * @route   DELETE /api/v1/admin/discussions/:id     — Remove inappropriate discussion (Admin only)
+ * @route   PATCH  /api/v1/admin/discussions/:id/pin — Pin or unpin a discussion (Admin only)
+ */
+router.delete('/comments/:commentId', adminController.deleteComment);
+router.delete('/discussions/:id', adminController.deleteDiscussion);
+router.patch('/discussions/:id/pin', validate(pinDiscussionSchema), adminController.pinDiscussion);
 
 export default router;

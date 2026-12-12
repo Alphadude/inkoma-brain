@@ -627,6 +627,151 @@ async function runTestSuite() {
 
     console.log(' [14/14] Admin Story Moderation (drafts list, publish/takedown, tags, featured) verified.');
 
+    // 15. Admin Group 4: Community & Comment Moderation
+    // A. Reader creates a parent comment + child reply on testStory
+    const storyBeforeMod = await Story.findById(testStory._id).lean();
+    const resParentComment = await fetch(`${baseUrl}/stories/${testStory._id}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${readerToken}` },
+      body: JSON.stringify({ content: 'Moderated parent comment' }),
+    });
+    const parentCommentJson = await resParentComment.json();
+    const modCommentId = parentCommentJson.data?.comment?.id;
+    if (resParentComment.status !== 201 || !modCommentId) {
+      throw new Error(`Create parent comment failed: ${resParentComment.status}`);
+    }
+
+    const resChildReply = await fetch(`${baseUrl}/stories/${testStory._id}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authorToken}` },
+      body: JSON.stringify({ content: 'Reply to moderated comment', parentCommentId: modCommentId }),
+    });
+    if (resChildReply.status !== 201) {
+      throw new Error(`Create reply comment failed: ${resChildReply.status}`);
+    }
+
+    // Non-admin author cannot delete reader's comment via /admin or /stories/comments
+    const resAuthorDelAdminComment = await fetch(`${baseUrl}/admin/comments/${modCommentId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${authorToken}` },
+    });
+    const resAuthorDelPublicComment = await fetch(`${baseUrl}/stories/comments/${modCommentId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${authorToken}` },
+    });
+    if (resAuthorDelAdminComment.status !== 403 || resAuthorDelPublicComment.status !== 403) {
+      throw new Error('Expected 403 for non-admin deleting another user comment');
+    }
+
+    // Admin deletes parent comment (+ child reply) via /admin/comments/:commentId
+    const resAdminDelComment = await fetch(`${baseUrl}/admin/comments/${modCommentId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const storyAfterMod = await Story.findById(testStory._id).lean();
+    if (
+      resAdminDelComment.status !== 200 ||
+      storyAfterMod.commentsCount !== storyBeforeMod.commentsCount
+    ) {
+      throw new Error(
+        `Admin delete comment failed or commentsCount mismatch (${storyAfterMod.commentsCount} vs ${storyBeforeMod.commentsCount})`
+      );
+    }
+
+    // Admin can also override delete on /stories/comments/:commentId
+    const resOverrideComment = await fetch(`${baseUrl}/stories/${testStory._id}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${readerToken}` },
+      body: JSON.stringify({ content: 'Second moderated comment' }),
+    });
+    const overrideCommentId = (await resOverrideComment.json()).data?.comment?.id;
+    const resAdminOverrideDelComment = await fetch(`${baseUrl}/stories/comments/${overrideCommentId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    if (resAdminOverrideDelComment.status !== 200) {
+      throw new Error(`Admin role override delete on /stories/comments failed: ${resAdminOverrideDelComment.status}`);
+    }
+
+    // B. Community Agora discussions: pin, unpin, sort pinned first, and admin delete
+    const resDiscA = await fetch(`${baseUrl}/community/discussions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${readerToken}` },
+      body: JSON.stringify({
+        title: `Earlier Thread ${timestamp}`,
+        content: 'Testing pinning so older thread floats to the top.',
+      }),
+    });
+    const discAId = (await resDiscA.json()).data?.discussion?.id;
+
+    const resDiscB = await fetch(`${baseUrl}/community/discussions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${readerToken}` },
+      body: JSON.stringify({
+        title: `Newer Thread ${timestamp}`,
+        content: 'Testing sorting and admin deletion.',
+      }),
+    });
+    const discBId = (await resDiscB.json()).data?.discussion?.id;
+    if (!discAId || !discBId) {
+      throw new Error('Failed to create test discussions for Group 4');
+    }
+
+    // Non-admin cannot pin or delete via /admin
+    const resNonAdminPin = await fetch(`${baseUrl}/admin/discussions/${discAId}/pin`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authorToken}` },
+      body: JSON.stringify({ isPinned: true }),
+    });
+    const resNonAdminDelDisc = await fetch(`${baseUrl}/admin/discussions/${discAId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${authorToken}` },
+    });
+    if (resNonAdminPin.status !== 403 || resNonAdminDelDisc.status !== 403) {
+      throw new Error('Expected 403 when non-admin calls admin discussion moderation endpoints');
+    }
+
+    // Admin pins discA -> must sort before discB
+    const resPinDisc = await fetch(`${baseUrl}/admin/discussions/${discAId}/pin`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ isPinned: true }),
+    });
+    const pinJson = await resPinDisc.json();
+    const resListDisc = await fetch(`${baseUrl}/community/discussions?limit=10`);
+    const listDiscJson = await resListDisc.json();
+    const firstListedId = listDiscJson.data?.discussions?.[0]?.id;
+    if (resPinDisc.status !== 200 || pinJson.data?.discussion?.isPinned !== true || firstListedId !== discAId) {
+      throw new Error(`Admin pin discussion failed or pinned thread did not sort first (first=${firstListedId}, expected=${discAId})`);
+    }
+
+    // Admin unpins discA
+    const resUnpinDisc = await fetch(`${baseUrl}/admin/discussions/${discAId}/pin`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ isPinned: false }),
+    });
+    const unpinJson = await resUnpinDisc.json();
+    if (resUnpinDisc.status !== 200 || unpinJson.data?.discussion?.isPinned !== false) {
+      throw new Error('Admin unpin discussion failed');
+    }
+
+    // Admin deletes discA via /admin/discussions/:id and discB via /community/discussions/:id override
+    const resAdminDelDiscA = await fetch(`${baseUrl}/admin/discussions/${discAId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const resAdminDelDiscB = await fetch(`${baseUrl}/community/discussions/${discBId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const resFetchDeletedDisc = await fetch(`${baseUrl}/community/discussions/${discAId}`);
+    if (resAdminDelDiscA.status !== 200 || resAdminDelDiscB.status !== 200 || resFetchDeletedDisc.status !== 404) {
+      throw new Error('Admin delete discussion failed');
+    }
+
+    console.log(' [15/15] Admin Community & Comment Moderation (delete comment/replies, pin/unpin, delete discussion) verified.');
+
     console.log('\n ALL P-STACK REFACTORS & REGRESSION TESTS PASSED! \n');
   } finally {
     const storyIds = [testStory?._id, importedStoryId, autoTaggedStory?._id, largeBodyStory?._id]

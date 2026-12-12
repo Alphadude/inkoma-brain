@@ -52,12 +52,13 @@ export const likeComment = asyncHandler(async (req: Request, res: Response): Pro
 
 /**
  * DELETE /api/v1/stories/comments/:commentId
- * Delete a comment (Protected: author only).
+ * Delete a comment (Protected: author or admin).
  */
 export const deleteComment = asyncHandler(async (req: Request, res: Response): Promise<void> => {
   await commentService.deleteComment(
     req.user!._id.toString(),
-    req.params['commentId']!
+    req.params['commentId']!,
+    req.user!.role
   );
 
   res.status(200).json(new ApiResponse(200, null, 'Comment deleted successfully'));

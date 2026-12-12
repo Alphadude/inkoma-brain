@@ -124,3 +124,43 @@ export const toggleStoryFeatured = asyncHandler(async (req: Request, res: Respon
     new ApiResponse(200, { story }, featured ? 'Story featured successfully' : 'Story unfeatured successfully')
   );
 });
+
+/**
+ * DELETE /api/v1/admin/comments/:commentId
+ * Remove an abusive comment and its replies (Admin only).
+ */
+export const deleteComment = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  await adminService.deleteAdminComment(
+    req.user!._id.toString(),
+    req.params['commentId']!
+  );
+  res.status(200).json(new ApiResponse(200, null, 'Comment deleted successfully'));
+});
+
+/**
+ * DELETE /api/v1/admin/discussions/:id
+ * Remove an inappropriate Community Lore Agora discussion (Admin only).
+ */
+export const deleteDiscussion = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  await adminService.deleteAdminDiscussion(
+    req.user!._id.toString(),
+    req.params['id']!
+  );
+  res.status(200).json(new ApiResponse(200, null, 'Discussion deleted successfully'));
+});
+
+/**
+ * PATCH /api/v1/admin/discussions/:id/pin
+ * Pin or unpin a Community Lore Agora discussion (Admin only).
+ */
+export const pinDiscussion = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const { isPinned } = req.body as { isPinned: boolean };
+  const discussion = await adminService.pinAdminDiscussion(req.params['id']!, isPinned);
+  res.status(200).json(
+    new ApiResponse(
+      200,
+      { discussion },
+      isPinned ? 'Discussion pinned successfully' : 'Discussion unpinned successfully'
+    )
+  );
+});

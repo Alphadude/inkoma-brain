@@ -251,14 +251,19 @@ export const likeComment = async (
  */
 export const deleteComment = async (
   userId: string,
-  commentId: string
+  commentId: string,
+  userRole: string = 'user'
 ): Promise<void> => {
+  if (!Types.ObjectId.isValid(commentId)) {
+    throw new ApiError(400, 'Invalid comment ID');
+  }
+
   const comment = await Comment.findById(commentId);
   if (!comment) {
     throw new ApiError(404, 'Comment not found');
   }
 
-  if (comment.author.toString() !== userId) {
+  if (userRole !== 'admin' && comment.author.toString() !== userId) {
     throw new ApiError(403, 'You are not authorized to delete this comment');
   }
 
