@@ -92,6 +92,16 @@ class InMemoryCacheBackend implements CacheBackend {
   async expire(key: string, seconds: number): Promise<void> {
     this.expirations.set(key, Date.now() + seconds * 1000);
   }
+
+  async clear(): Promise<void> {
+    this.values.clear();
+    this.sets.clear();
+    this.expirations.clear();
+  }
+
+  keyCount(): number {
+    return this.values.size + this.sets.size;
+  }
 }
 
 /**
@@ -149,6 +159,14 @@ class ValkeyCacheBackend implements CacheBackend {
 
   async expire(key: string, seconds: number): Promise<void> {
     await this.client.expire(key, seconds);
+  }
+
+  async ping(): Promise<string> {
+    return this.client.ping();
+  }
+
+  async flushDb(): Promise<void> {
+    await this.client.flushdb();
   }
 }
 
@@ -242,6 +260,36 @@ class CacheService {
       (b) => b.expire(key, seconds),
       () => this.memoryBackend.expire(key, seconds)
     );
+  }
+
+  async ping(): Promise<{ backend: 'valkey' | 'memory'; ok: boolean; latencyMs: number }> {
+    const start = Date.now();
+    if (this.valkeyBackend?.isReady()) {
+      try {
+        const res = await this.valkeyBackend.ping();
+        return { backend: 'valkey', ok: res === 'PONG', latencyMs: Date.now() - start };
+      } catch {
+        return { backend: 'memory', ok: true, latencyMs: Date.now() - start };
+      }
+    }
+    return { backend: 'memory', ok: true, latencyMs: Date.now() - start };
+  }
+
+  async flushAll(): Promise<{ backend: 'valkey' | 'memory' }> {
+    await this.memoryBackend.clear();
+    if (this.valkeyBackend?.isReady()) {
+      try {
+        await this.valkeyBackend.flushDb();
+        return { backend: 'valkey' };
+      } catch (err) {
+        logger.warn(`[Cache] Valkey flushDb failed: ${(err as Error).message}`);
+      }
+    }
+    return { backend: 'memory' };
+  }
+
+  memoryKeyCount(): number {
+    return this.memoryBackend.keyCount();
   }
 }
 

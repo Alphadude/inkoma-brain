@@ -91,3 +91,23 @@ export const verifyDonationSchema = Joi.object({
   status: Joi.string().valid('success', 'failed').default('success'),
   note: Joi.string().trim().max(500).allow('').optional(),
 });
+
+export const flushCacheSchema = Joi.object({
+  scope: Joi.string().valid('feeds', 'all').default('feeds'),
+});
+
+export const adminOutboxQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(20),
+  state: Joi.string().valid('pending', 'processed', 'dead_letter').optional(),
+  type: Joi.string()
+    .valid('story.published', 'chapter.published', 'story.updated', 'story.unpublished', 'story.deleted')
+    .optional(),
+});
+
+export const broadcastAnnouncementSchema = Joi.object({
+  title: Joi.string().trim().min(2).max(120).required(),
+  message: Joi.string().trim().min(2).max(1000).required(),
+  link: Joi.string().trim().max(300).allow('').optional(),
+  audience: Joi.string().valid('all', 'verified', 'authors', 'admins').default('all'),
+});

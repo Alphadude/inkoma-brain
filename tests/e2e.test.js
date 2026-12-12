@@ -862,6 +862,108 @@ async function runTestSuite() {
 
     console.log(' [16/16] Admin Support Tickets & Donations Verification (list, update, manual verify) verified.');
 
+    // 17. Admin Group 6: System, Cache, Outbox & Announcement Operations
+    const resNonAdminSysHealth = await fetch(`${baseUrl}/admin/system/health`, {
+      headers: { Authorization: `Bearer ${readerToken}` },
+    });
+    if (resNonAdminSysHealth.status !== 403) {
+      throw new Error(`Expected 403 for non-admin /admin/system/health, got ${resNonAdminSysHealth.status}`);
+    }
+
+    const resSysHealth = await fetch(`${baseUrl}/admin/system/health`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const sysHealthJson = await resSysHealth.json();
+    if (
+      resSysHealth.status !== 200 ||
+      sysHealthJson.data?.database?.state !== 'connected' ||
+      sysHealthJson.data?.cache?.ok !== true ||
+      sysHealthJson.data?.outbox?.maxAttempts !== 5
+    ) {
+      throw new Error(`System health check failed: ${JSON.stringify(sysHealthJson)}`);
+    }
+
+    const resFlushFeeds = await fetch(`${baseUrl}/admin/cache/flush`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ scope: 'feeds' }),
+    });
+    const resFlushAll = await fetch(`${baseUrl}/admin/cache/flush`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ scope: 'all' }),
+    });
+    const flushAllJson = await resFlushAll.json();
+    if (resFlushFeeds.status !== 200 || resFlushAll.status !== 200 || flushAllJson.data?.memoryKeys !== 0) {
+      throw new Error(`Admin cache flush failed: ${JSON.stringify(flushAllJson)}`);
+    }
+
+    // Create a simulated dead-letter outbox event, list dead_letter queue, and retry it
+    const deadLetterOutbox = await Outbox.create({
+      eventId: `dead-letter-${timestamp}`,
+      type: 'story.updated',
+      payload: {
+        storyId: testStory._id.toString(),
+        title: testStory.title,
+        status: testStory.status,
+      },
+      attempts: 5,
+      processed: true,
+      processedAt: new Date(),
+    });
+
+    const resOutboxDead = await fetch(`${baseUrl}/admin/outbox?state=dead_letter&limit=50`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const outboxDeadJson = await resOutboxDead.json();
+    const foundDead = (outboxDeadJson.data?.events || []).some(
+      (e) => e._id.toString() === deadLetterOutbox._id.toString()
+    );
+    if (resOutboxDead.status !== 200 || !foundDead) {
+      throw new Error('Admin outbox dead_letter listing missed test event');
+    }
+
+    const resRetryOutbox = await fetch(`${baseUrl}/admin/outbox/${deadLetterOutbox._id}/retry`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const retryOutboxJson = await resRetryOutbox.json();
+    if (
+      resRetryOutbox.status !== 200 ||
+      retryOutboxJson.data?.event?.processed !== true ||
+      retryOutboxJson.data?.event?.attempts !== 1
+    ) {
+      throw new Error(`Admin outbox retry failed: ${JSON.stringify(retryOutboxJson)}`);
+    }
+
+    // Broadcast announcement to admins and verify + clean up notification
+    const announcementTitle = `Platform Maintenance Notice ${timestamp}`;
+    const resBroadcast = await fetch(`${baseUrl}/admin/announcements`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        title: announcementTitle,
+        message: 'Scheduled lore archive indexing completed successfully.',
+        link: '/explore',
+        audience: 'admins',
+      }),
+    });
+    const broadcastJson = await resBroadcast.json();
+    const adminNotif = await Notification.findOne({
+      recipient: adminUser._id,
+      title: announcementTitle,
+    }).lean();
+    await Notification.deleteMany({ title: announcementTitle });
+    if (
+      resBroadcast.status !== 201 ||
+      (broadcastJson.data?.recipientsCount || 0) < 1 ||
+      !adminNotif
+    ) {
+      throw new Error(`Admin broadcast announcement failed: ${JSON.stringify(broadcastJson)}`);
+    }
+
+    console.log(' [17/17] Admin System Health, Cache Flush, Outbox Retry & Broadcast Announcements verified.');
+
     console.log('\n ALL P-STACK REFACTORS & REGRESSION TESTS PASSED! \n');
   } finally {
     const storyIds = [testStory?._id, importedStoryId, autoTaggedStory?._id, largeBodyStory?._id]
@@ -876,7 +978,7 @@ async function runTestSuite() {
     if (largeBodyStory) await Story.deleteOne({ _id: largeBodyStory._id });
     if (storyIds.length > 0) await Outbox.deleteMany({ 'payload.storyId': { $in: storyIds } });
     await Comment.deleteMany({ author: { $in: [authorUser?._id, readerUser?._id] } });
-    await Notification.deleteMany({ recipient: { $in: [authorUser?._id, readerUser?._id] } });
+    await Notification.deleteMany({ recipient: { $in: [authorUser?._id, readerUser?._id, adminUser?._id] } });
     await Discussion.deleteMany({ author: { $in: [authorUser?._id, readerUser?._id] } });
     await SupportTicket.deleteMany({ email: readerEmail });
     await Donation.deleteMany({ donorEmail: readerEmail });

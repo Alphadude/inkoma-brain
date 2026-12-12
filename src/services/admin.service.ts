@@ -5,12 +5,18 @@ import Comment from '../models/comment.model';
 import Discussion from '../models/discussion.model';
 import Donation from '../models/donation.model';
 import SupportTicket, { TicketCategory, TicketPriority, TicketStatus } from '../models/ticket.model';
+import Notification from '../models/notification.model';
 import Outbox from '../models/outbox.model';
+import env from '../config/env';
 import ApiError from '../utils/ApiError';
 import { escapeRegex } from '../utils/regex';
 import cacheService from './cache.service';
 import { createNotification } from './notification.service';
-import { publishEvent } from './outbox.service';
+import {
+  publishEvent,
+  processPendingEvents,
+  MAX_OUTBOX_ATTEMPTS,
+} from './outbox.service';
 import { invalidateAllStoryFeedCaches, setStoryFeatured } from './story.service';
 import { deleteComment as deleteCommentByRole } from './comment.service';
 import { deleteDiscussion as deleteDiscussionByRole } from './discussion.service';
@@ -1030,6 +1036,210 @@ export const verifyAdminDonation = async (
   );
 };
 
+/**
+ * Returns deep operational health across MongoDB, Valkey/cache, outbox queue, and Node runtime.
+ */
+export const getAdminSystemHealth = async (): Promise<any> => {
+  const [cachePing, pendingOutbox, processedOutbox, deadLetterOutbox, lockedOutbox] =
+    await Promise.all([
+      cacheService.ping(),
+      Outbox.countDocuments({ processed: false }),
+      Outbox.countDocuments({ processed: true, attempts: { $lt: MAX_OUTBOX_ATTEMPTS } }),
+      Outbox.countDocuments({ processed: true, attempts: { $gte: MAX_OUTBOX_ATTEMPTS } }),
+      Outbox.countDocuments({ processed: false, lockedAt: { $ne: null } }),
+    ]);
+
+  return {
+    status: mongoose.connection.readyState === 1 ? 'ok' : 'degraded',
+    database: {
+      state: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+      readyState: mongoose.connection.readyState,
+      name: mongoose.connection.name || null,
+    },
+    cache: {
+      backend: cachePing.backend,
+      ok: cachePing.ok,
+      latencyMs: cachePing.latencyMs,
+      clientState: cacheService.clientState(),
+      memoryKeys: cacheService.memoryKeyCount(),
+    },
+    outbox: {
+      pending: pendingOutbox,
+      processed: processedOutbox,
+      deadLetter: deadLetterOutbox,
+      locked: lockedOutbox,
+      maxAttempts: MAX_OUTBOX_ATTEMPTS,
+    },
+    runtime: {
+      uptimeSeconds: Math.round(process.uptime()),
+      nodeVersion: process.version,
+      environment: env.nodeEnv,
+    },
+    timestamp: new Date().toISOString(),
+  };
+};
+
+/**
+ * Flushes story feed discovery caches or the entire cache backend (Admin only).
+ */
+export const flushAdminCache = async (
+  scope: 'feeds' | 'all' = 'feeds'
+): Promise<{ scope: 'feeds' | 'all'; backend: 'valkey' | 'memory'; memoryKeys: number }> => {
+  if (scope === 'all') {
+    const res = await cacheService.flushAll();
+    await invalidateAllStoryFeedCaches();
+    return {
+      scope: 'all',
+      backend: res.backend,
+      memoryKeys: cacheService.memoryKeyCount(),
+    };
+  }
+
+  await invalidateAllStoryFeedCaches();
+  return {
+    scope: 'feeds',
+    backend: cacheService.status(),
+    memoryKeys: cacheService.memoryKeyCount(),
+  };
+};
+
+export interface AdminOutboxQuery {
+  page?: number;
+  limit?: number;
+  state?: 'pending' | 'processed' | 'dead_letter';
+  type?: string;
+}
+
+/**
+ * Lists outbox events with filtering for pending and dead-lettered items (Admin only).
+ */
+export const listAdminOutbox = async (
+  params: AdminOutboxQuery
+): Promise<{
+  events: any[];
+  summary: { pending: number; processed: number; deadLetter: number };
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}> => {
+  const page = Math.max(1, Number(params.page) || 1);
+  const limit = Math.max(1, Math.min(100, Number(params.limit) || 20));
+  const skip = (page - 1) * limit;
+
+  const filter: Record<string, any> = {};
+  if (params.type) filter.type = params.type;
+  if (params.state === 'pending') {
+    filter.processed = false;
+  } else if (params.state === 'dead_letter') {
+    filter.processed = true;
+    filter.attempts = { $gte: MAX_OUTBOX_ATTEMPTS };
+  } else if (params.state === 'processed') {
+    filter.processed = true;
+    filter.attempts = { $lt: MAX_OUTBOX_ATTEMPTS };
+  }
+
+  const [events, total, pending, processed, deadLetter] = await Promise.all([
+    Outbox.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    Outbox.countDocuments(filter),
+    Outbox.countDocuments({ processed: false }),
+    Outbox.countDocuments({ processed: true, attempts: { $lt: MAX_OUTBOX_ATTEMPTS } }),
+    Outbox.countDocuments({ processed: true, attempts: { $gte: MAX_OUTBOX_ATTEMPTS } }),
+  ]);
+
+  return {
+    events,
+    summary: { pending, processed, deadLetter },
+    total,
+    page,
+    limit,
+    totalPages: Math.ceil(total / limit) || 1,
+  };
+};
+
+/**
+ * Re-queues an outbox event (e.g., dead-lettered or stuck) and triggers immediate processing.
+ */
+export const retryAdminOutboxEvent = async (outboxId: string): Promise<any> => {
+  if (!Types.ObjectId.isValid(outboxId)) {
+    throw new ApiError(400, 'Invalid outbox event ID');
+  }
+
+  const entry = await Outbox.findById(outboxId);
+  if (!entry) {
+    throw new ApiError(404, 'Outbox event not found');
+  }
+
+  entry.processed = false;
+  entry.processedAt = undefined;
+  entry.lockedAt = null;
+  entry.attempts = 0;
+  await entry.save();
+
+  await processPendingEvents();
+
+  return Outbox.findById(outboxId).lean();
+};
+
+/**
+ * Broadcasts a platform-wide announcement notification to a target user segment (Admin only).
+ */
+export const broadcastAdminAnnouncement = async (
+  adminUserId: string,
+  payload: {
+    title: string;
+    message: string;
+    link?: string;
+    audience?: 'all' | 'verified' | 'authors' | 'admins';
+  }
+): Promise<{
+  recipientsCount: number;
+  audience: string;
+  title: string;
+}> => {
+  const audience = payload.audience || 'all';
+  const userFilter: Record<string, any> = { isSuspended: { $ne: true } };
+
+  if (audience === 'verified') {
+    userFilter.isEmailVerified = true;
+  } else if (audience === 'admins') {
+    userFilter.role = 'admin';
+  } else if (audience === 'authors') {
+    const authorIds = await Story.distinct('author');
+    userFilter._id = { $in: authorIds };
+  }
+
+  const recipients = await User.find(userFilter).select('_id').lean();
+  const title = payload.title.trim();
+  const message = payload.message.trim();
+  const link = payload.link?.trim() || undefined;
+  const actorObjectId = new Types.ObjectId(adminUserId);
+
+  const BATCH_SIZE = 500;
+  for (let i = 0; i < recipients.length; i += BATCH_SIZE) {
+    const docs = recipients.slice(i, i + BATCH_SIZE).map((u) => ({
+      recipient: u._id,
+      actor: actorObjectId,
+      actorName: 'Inkoma Announcement',
+      type: 'system',
+      title,
+      message,
+      link,
+      metadata: { broadcast: true, audience },
+      isRead: false,
+    }));
+    if (docs.length > 0) {
+      await Notification.insertMany(docs, { ordered: false });
+    }
+  }
+
+  return {
+    recipientsCount: recipients.length,
+    audience,
+    title,
+  };
+};
+
 export default {
   getPlatformStats,
   listUsers,
@@ -1049,4 +1259,9 @@ export default {
   updateAdminTicket,
   listAdminDonations,
   verifyAdminDonation,
+  getAdminSystemHealth,
+  flushAdminCache,
+  listAdminOutbox,
+  retryAdminOutboxEvent,
+  broadcastAdminAnnouncement,
 };

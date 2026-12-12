@@ -5,7 +5,7 @@ import { StoryEventType } from '../events/types';
 import logger from '../utils/logger';
 
 const PROCESS_BATCH_SIZE = 10;
-const MAX_ATTEMPTS = 5;
+export const MAX_OUTBOX_ATTEMPTS = 5;
 const LOCK_LEASE_MS = 60 * 1000;
 
 /**
@@ -65,7 +65,7 @@ export const processPendingEvents = async (): Promise<void> => {
     } catch (err) {
       entry.attempts = (entry.attempts || 0) + 1;
       entry.lockedAt = null;
-      if (entry.attempts >= MAX_ATTEMPTS) {
+      if (entry.attempts >= MAX_OUTBOX_ATTEMPTS) {
         entry.processed = true;
         entry.processedAt = new Date();
       }

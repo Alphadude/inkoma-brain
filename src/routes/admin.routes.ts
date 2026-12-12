@@ -16,6 +16,9 @@ import {
   updateTicketSchema,
   adminDonationsQuerySchema,
   verifyDonationSchema,
+  flushCacheSchema,
+  adminOutboxQuerySchema,
+  broadcastAnnouncementSchema,
 } from './schemas/admin.schema';
 
 const router = Router();
@@ -77,5 +80,19 @@ router.get('/tickets', validate(adminTicketsQuerySchema, 'query'), adminControll
 router.patch('/tickets/:id', validate(updateTicketSchema), adminController.updateTicket);
 router.get('/donations', validate(adminDonationsQuerySchema, 'query'), adminController.getDonations);
 router.patch('/donations/:id/verify', validate(verifyDonationSchema), adminController.verifyDonation);
+
+/**
+ * System, Cache, Outbox & Broadcast Operations
+ * @route   GET  /api/v1/admin/system/health     — Deep DB/Valkey/Outbox diagnostics (Admin only)
+ * @route   POST /api/v1/admin/cache/flush       — Flush feed or all cache keys (Admin only)
+ * @route   GET  /api/v1/admin/outbox            — Inspect outbox & dead-letter events (Admin only)
+ * @route   POST /api/v1/admin/outbox/:id/retry  — Re-queue & process an outbox event (Admin only)
+ * @route   POST /api/v1/admin/announcements     — Broadcast system announcement (Admin only)
+ */
+router.get('/system/health', adminController.getSystemHealth);
+router.post('/cache/flush', validate(flushCacheSchema), adminController.flushCache);
+router.get('/outbox', validate(adminOutboxQuerySchema, 'query'), adminController.getOutboxEvents);
+router.post('/outbox/:id/retry', adminController.retryOutboxEvent);
+router.post('/announcements', validate(broadcastAnnouncementSchema), adminController.broadcastAnnouncement);
 
 export default router;

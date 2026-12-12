@@ -208,3 +208,58 @@ export const verifyDonation = asyncHandler(async (req: Request, res: Response): 
   );
   res.status(200).json(new ApiResponse(200, result, result.message || 'Donation status updated'));
 });
+
+/**
+ * GET /api/v1/admin/system/health
+ * Return deep database, Valkey/cache, outbox queue, and runtime health (Admin only).
+ */
+export const getSystemHealth = asyncHandler(async (_req: Request, res: Response): Promise<void> => {
+  const health = await adminService.getAdminSystemHealth();
+  res.status(200).json(new ApiResponse(200, health, 'System health diagnostics retrieved'));
+});
+
+/**
+ * POST /api/v1/admin/cache/flush
+ * Flush feed caches or all cached entries (Admin only).
+ */
+export const flushCache = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const { scope } = req.body as { scope?: 'feeds' | 'all' };
+  const result = await adminService.flushAdminCache(scope || 'feeds');
+  res.status(200).json(new ApiResponse(200, result, `Cache flushed (${result.scope})`));
+});
+
+/**
+ * GET /api/v1/admin/outbox
+ * Inspect outbox events and dead-letter queue (Admin only).
+ */
+export const getOutboxEvents = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const result = await adminService.listAdminOutbox(req.query as any);
+  res.status(200).json(new ApiResponse(200, result, 'Outbox events retrieved successfully'));
+});
+
+/**
+ * POST /api/v1/admin/outbox/:id/retry
+ * Re-queue and retry an outbox event (Admin only).
+ */
+export const retryOutboxEvent = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const event = await adminService.retryAdminOutboxEvent(req.params['id']!);
+  res.status(200).json(new ApiResponse(200, { event }, 'Outbox event re-queued and processed'));
+});
+
+/**
+ * POST /api/v1/admin/announcements
+ * Broadcast a system announcement notification to users (Admin only).
+ */
+export const broadcastAnnouncement = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const result = await adminService.broadcastAdminAnnouncement(
+    req.user!._id.toString(),
+    req.body
+  );
+  res.status(201).json(
+    new ApiResponse(
+      201,
+      result,
+      `Announcement broadcast to ${result.recipientsCount} user(s)`
+    )
+  );
+});
