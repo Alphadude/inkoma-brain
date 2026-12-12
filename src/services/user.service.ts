@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import User from '../models/user.model';
 import Story from '../models/story.model';
 import ApiError from '../utils/ApiError';
+import { escapeRegex } from '../utils/regex';
 import { createNotification } from './notification.service';
 import {
   IUser,
@@ -486,10 +487,11 @@ export const getPublicProfile = async (
   let user = await User.findOne(query);
   if (!user && !isObjectId) {
     // Fallback: match by name or penName if no username set
+    const nameRe = new RegExp(`^${escapeRegex(usernameOrId.replace(/_/g, ' '))}$`, 'i');
     user = await User.findOne({
       $or: [
-        { name: new RegExp(`^${usernameOrId.replace(/_/g, ' ')}$`, 'i') },
-        { penName: new RegExp(`^${usernameOrId.replace(/_/g, ' ')}$`, 'i') },
+        { name: nameRe },
+        { penName: nameRe },
       ],
     });
   }
@@ -771,7 +773,7 @@ export const getFollowers = async (
   const filter: any = { _id: { $in: followerIds } };
 
   if (options.search && options.search.trim()) {
-    const regex = new RegExp(options.search.trim(), 'i');
+    const regex = new RegExp(escapeRegex(options.search.trim()), 'i');
     filter.$or = [
       { name: regex },
       { username: regex },
@@ -853,7 +855,7 @@ export const getFollowing = async (
   const filter: any = { _id: { $in: followingIds } };
 
   if (options.search && options.search.trim()) {
-    const regex = new RegExp(options.search.trim(), 'i');
+    const regex = new RegExp(escapeRegex(options.search.trim()), 'i');
     filter.$or = [
       { name: regex },
       { username: regex },

@@ -375,7 +375,42 @@ async function runTestSuite() {
       throw new Error('Expected PUT-updated story with new chapter at top of Home recentlyUpdated');
     }
 
-    console.log(' [10/10] New Release & Chapter-Added Recently Updated home placement verified.');
+    console.log(' [10/11] New Release & Chapter-Added Recently Updated home placement verified.');
+
+    // 11. CORS allowlist, RegExp escaping & combined genre+author filters
+    const resCorsGood = await fetch(`${rootUrl}/health`, {
+      headers: { Origin: 'https://inkoma.netlify.app' },
+    });
+    if (
+      resCorsGood.status !== 200 ||
+      resCorsGood.headers.get('access-control-allow-origin') !== 'https://inkoma.netlify.app'
+    ) {
+      throw new Error(`CORS allowlist failed for inkoma.netlify.app: status ${resCorsGood.status}`);
+    }
+
+    const resCorsBad = await fetch(`${rootUrl}/health`, {
+      headers: { Origin: 'https://unauthorized-origin.example' },
+    });
+    if (resCorsBad.status !== 403) {
+      throw new Error(`Expected 403 for unauthorized origin, got ${resCorsBad.status}`);
+    }
+
+    const resRegexSafe = await fetch(
+      `${baseUrl}/stories?genre=${encodeURIComponent('Sci-Fi+(Test)')}&tradition=${encodeURIComponent('[Pan')}&author=${encodeURIComponent('Anansi*')}`
+    );
+    if (resRegexSafe.status !== 200) {
+      throw new Error(`Regex safety query failed with status ${resRegexSafe.status}`);
+    }
+
+    const resCombined = await fetch(
+      `${baseUrl}/stories?genre=${encodeURIComponent('Mythology')}&author=${encodeURIComponent('Elder Anansi')}`
+    );
+    const combinedJson = await resCombined.json();
+    if (resCombined.status !== 200 || !combinedJson.data.stories.some((s) => s._id === testStory._id.toString())) {
+      throw new Error('Combined genre + author filter failed');
+    }
+
+    console.log(' [11/11] CORS allowlist, RegExp escaping, and combined story filters verified.');
 
     console.log('\n ALL P-STACK REFACTORS & REGRESSION TESTS PASSED! \n');
   } finally {

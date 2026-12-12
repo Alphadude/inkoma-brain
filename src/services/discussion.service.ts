@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import Discussion from '../models/discussion.model';
 import User from '../models/user.model';
 import ApiError from '../utils/ApiError';
+import { escapeRegex } from '../utils/regex';
 import {
   CreateDiscussionInput,
   DiscussionQueryParams,
@@ -27,11 +28,11 @@ export const getDiscussions = async (
 
   const filter: any = {};
   if (params.tradition && params.tradition !== 'all' && params.tradition !== 'All') {
-    filter.tradition = { $regex: new RegExp(`^${params.tradition.trim()}$`, 'i') };
+    filter.tradition = { $regex: new RegExp(`^${escapeRegex(params.tradition.trim())}$`, 'i') };
   }
 
   if (params.search && params.search.trim()) {
-    const regex = new RegExp(params.search.trim(), 'i');
+    const regex = new RegExp(escapeRegex(params.search.trim()), 'i');
     filter.$or = [{ title: regex }, { content: regex }, { tags: regex }];
   }
 

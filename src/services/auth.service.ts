@@ -50,6 +50,7 @@ export const register = async (data: RegisterInput): Promise<RegisterResult> => 
 
   const user = await User.create({
     ...data,
+    phone: data.phone?.trim() || undefined,
     email: data.email.toLowerCase(),
     preferredCategories,
     isEmailVerified: false,

@@ -3,6 +3,7 @@ import Story from '../models/story.model';
 import User from '../models/user.model';
 import ApiError from '../utils/ApiError';
 import logger from '../utils/logger';
+import { escapeRegex } from '../utils/regex';
 import cacheService from './cache.service';
 import { publishEvent } from './outbox.service';
 import { getUserRecommendations } from './recommendation.service';
@@ -140,16 +141,18 @@ export const getStories = async (
     query.status = { $in: ['ongoing', 'completed'] };
   }
 
+  const andConditions: Record<string, any>[] = [];
+
   const genreFilter = params.genre || params.mainGenre;
   if (genreFilter && genreFilter !== 'all') {
-    query.$or = [
-      { mainGenre: new RegExp(`^${genreFilter}$`, 'i') },
-      { subGenres: new RegExp(`^${genreFilter}$`, 'i') },
-    ];
+    const genreRe = new RegExp(`^${escapeRegex(genreFilter)}$`, 'i');
+    andConditions.push({
+      $or: [{ mainGenre: genreRe }, { subGenres: genreRe }],
+    });
   }
 
   if (params.tradition) {
-    query.tradition = new RegExp(`^${params.tradition}$`, 'i');
+    query.tradition = new RegExp(`^${escapeRegex(params.tradition)}$`, 'i');
   }
 
   const tagFilter = params.tags || params.tag;
@@ -160,7 +163,7 @@ export const getStories = async (
 
     if (tagsArray.length > 0) {
       query.tags = {
-        $in: tagsArray.map((t: string) => new RegExp(`^${t}$`, 'i')),
+        $in: tagsArray.map((t: string) => new RegExp(`^${escapeRegex(t)}$`, 'i')),
       };
     }
   }
@@ -170,7 +173,7 @@ export const getStories = async (
   }
 
   if (params.storyLanguage) {
-    query.storyLanguage = new RegExp(`^${params.storyLanguage}$`, 'i');
+    query.storyLanguage = new RegExp(`^${escapeRegex(params.storyLanguage)}$`, 'i');
   }
 
   if (params.targetAudience) {
@@ -185,12 +188,16 @@ export const getStories = async (
       if (authorUser) {
         query.author = authorUser._id;
       } else {
-        query.$or = [
-          { authorName: new RegExp(params.author, 'i') },
-          { authorPenName: new RegExp(params.author, 'i') },
-        ];
+        const authorRe = new RegExp(escapeRegex(params.author), 'i');
+        andConditions.push({
+          $or: [{ authorName: authorRe }, { authorPenName: authorRe }],
+        });
       }
     }
+  }
+
+  if (andConditions.length > 0) {
+    query.$and = andConditions;
   }
 
   if (params.search) {
@@ -773,7 +780,7 @@ export const getRecommendedStories = async (userId?: string, limit: number = 4):
       }
     } catch (err) {
       // Fall through to trending fallback — never 500 on recommendation failure
-      console.error('Recommendation lookup failed:', (err as Error).message);
+      logger.error('Recommendation lookup failed:', (err as Error).message);
     }
   }
 
@@ -866,12 +873,13 @@ export const getHomeFeed = async (
     }
   }
 
+  const categoryRe = new RegExp(`^${escapeRegex(preferredCategoryName)}$`, 'i');
   const categoryForYouQuery = {
     ...publishedFilter,
     $or: [
-      { mainGenre: new RegExp(`^${preferredCategoryName}$`, 'i') },
-      { subGenres: new RegExp(`^${preferredCategoryName}$`, 'i') },
-      { tags: new RegExp(`^${preferredCategoryName}$`, 'i') },
+      { mainGenre: categoryRe },
+      { subGenres: categoryRe },
+      { tags: categoryRe },
     ],
   };
 

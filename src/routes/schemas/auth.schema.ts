@@ -3,7 +3,7 @@ import Joi from 'joi';
 export const registerSchema = Joi.object({
   name: Joi.string().min(2).max(100).required(),
   email: Joi.string().email().lowercase().required(),
-  phone: Joi.string().trim().optional(),
+  phone: Joi.string().trim().allow('').optional(),
   password: Joi.string()
     .min(8)
     .pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/)
@@ -13,7 +13,7 @@ export const registerSchema = Joi.object({
         'Password must contain at least one uppercase letter, one lowercase letter, and one number',
     }),
   preferredCategories: Joi.array().items(Joi.string().trim()).optional(),
-  category: Joi.string().trim().optional(),
+  category: Joi.string().trim().allow('').optional(),
 });
 
 export const loginSchema = Joi.object({

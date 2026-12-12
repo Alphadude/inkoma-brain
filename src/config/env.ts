@@ -52,6 +52,18 @@ interface EnvConfig {
     publicKey: string;
     secretKey: string;
   };
+  support: {
+    localBankName: string;
+    localAccountName: string;
+    localAccountNumber: string;
+    domBankName: string;
+    domAccountName: string;
+    domAccountNumber: string;
+    domSwiftCode: string;
+    btcAddress: string;
+    ethAddress: string;
+    usdtAddress: string;
+  };
   frontendUrl: string;
 }
 
@@ -65,7 +77,7 @@ const env: EnvConfig = {
   bcryptRounds: parseInt(process.env.BCRYPT_ROUNDS as string, 10) || 12,
   allowedOrigins: (process.env.ALLOWED_ORIGINS || '')
     .split(',')
-    .map((o) => o.trim())
+    .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean),
   cloudinary: {
     cloudName: process.env.CLOUDINARY_CLOUD_NAME as string,
@@ -86,6 +98,18 @@ const env: EnvConfig = {
   paystack: {
     publicKey: process.env.PAYSTACK_PUBLIC_KEY || '',
     secretKey: process.env.PAYSTACK_SECRET_KEY || '',
+  },
+  support: {
+    localBankName: process.env.SUPPORT_LOCAL_BANK_NAME || '',
+    localAccountName: process.env.SUPPORT_LOCAL_ACCOUNT_NAME || '',
+    localAccountNumber: process.env.SUPPORT_LOCAL_ACCOUNT_NUMBER || '',
+    domBankName: process.env.SUPPORT_DOM_BANK_NAME || '',
+    domAccountName: process.env.SUPPORT_DOM_ACCOUNT_NAME || '',
+    domAccountNumber: process.env.SUPPORT_DOM_ACCOUNT_NUMBER || '',
+    domSwiftCode: process.env.SUPPORT_DOM_SWIFT || '',
+    btcAddress: process.env.SUPPORT_BTC_ADDRESS || '',
+    ethAddress: process.env.SUPPORT_ETH_ADDRESS || '',
+    usdtAddress: process.env.SUPPORT_USDT_ADDRESS || '',
   },
   frontendUrl: process.env.FRONTEND_URL || 'https://inkoma.netlify.app',
 };

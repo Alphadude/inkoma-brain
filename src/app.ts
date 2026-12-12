@@ -25,20 +25,42 @@ app.set('trust proxy', 1);
 app.use(helmet({ contentSecurityPolicy: false }));
 
 // ── CORS ───────────────────────────────────────────────────────────────────
+const normalizeOrigin = (value: string): string => value.trim().replace(/\/+$/, '').toLowerCase();
+
+const allowedOriginSet = new Set<string>(
+  [
+    ...env.allowedOrigins,
+    env.frontendUrl,
+    'https://inkoma.netlify.app',
+  ]
+    .filter(Boolean)
+    .map(normalizeOrigin)
+);
+
 if (env.nodeEnv === 'production' && env.allowedOrigins.length === 0) {
-  logger.warn('ALLOWED_ORIGINS is not set in production — CORS currently permits all origins.');
+  logger.warn(
+    `ALLOWED_ORIGINS is not explicitly set — permitting default frontend (${env.frontendUrl}).`
+  );
 }
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || env.allowedOrigins.length === 0 || env.allowedOrigins.includes(origin)) {
+      if (!origin) {
+        return callback(null, true);
+      }
+      const normalized = normalizeOrigin(origin);
+      const isInkomaNetlifyPreview = /^https:\/\/[a-z0-9-]+--inkoma\.netlify\.app$/i.test(normalized);
+      if (allowedOriginSet.has(normalized) || isInkomaNetlifyPreview) {
         callback(null, true);
       } else {
         callback(new ApiError(403, 'Origin not allowed by CORS'));
       }
     },
     credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-paystack-signature'],
+    optionsSuccessStatus: 204,
   })
 );
 

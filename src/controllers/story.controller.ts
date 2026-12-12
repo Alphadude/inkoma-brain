@@ -4,6 +4,7 @@ import * as pdfParserService from '../services/pdfParser.service';
 import asyncHandler from '../utils/asyncHandler';
 import ApiResponse from '../utils/ApiResponse';
 import ApiError from '../utils/ApiError';
+import logger from '../utils/logger';
 import { uploadBufferToCloudinary } from '../config/cloudinary';
 
 /**
@@ -131,7 +132,7 @@ export const getHomeFeed = asyncHandler(async (req: Request, res: Response): Pro
     res.status(200).json(new ApiResponse(200, feed, 'Home feed fetched successfully'));
   } catch (err) {
     // Fallback: never let feed failures bubble up as 500s
-    console.error('Home feed fetch failed:', (err as Error).message);
+    logger.error('Home feed fetch failed:', (err as Error).message);
     res.status(200).json(
       new ApiResponse(200, {
         featured: [],

@@ -10,41 +10,59 @@ import { createNotification } from './notification.service';
  * Returns platform verified accounts, crypto wallets, and patron tiers.
  */
 export const getPlatformSupportInfo = async (): Promise<any> => {
+  const { support, paystack } = env;
+
+  const localAccount = support.localAccountNumber
+    ? {
+        bankName: support.localBankName,
+        accountName: support.localAccountName,
+        accountNumber: support.localAccountNumber,
+        currency: 'NGN',
+      }
+    : null;
+
+  const domiciliaryAccount = support.domAccountNumber
+    ? {
+        bankName: support.domBankName,
+        accountName: support.domAccountName,
+        accountNumber: support.domAccountNumber,
+        currency: 'USD',
+        swiftCode: support.domSwiftCode,
+      }
+    : null;
+
+  const cryptoWallets: Record<string, any> = {};
+  if (support.btcAddress) {
+    cryptoWallets.bitcoin = {
+      symbol: 'BTC',
+      network: 'Bitcoin Mainnet',
+      address: support.btcAddress,
+    };
+  }
+  if (support.ethAddress) {
+    cryptoWallets.ethereum = {
+      symbol: 'ETH',
+      network: 'Ethereum (ERC-20)',
+      address: support.ethAddress,
+    };
+  }
+  if (support.usdtAddress) {
+    cryptoWallets.tether = {
+      symbol: 'USDT',
+      network: 'Tron (TRC-20)',
+      address: support.usdtAddress,
+    };
+  }
+
   return {
     organization: 'Inkoma Oral Heritage Initiative & Preservation Foundation',
     mission: 'Preserving African folklore, mythology, and indigenous storytelling through interactive digital archives.',
+    paystackConfigured: Boolean(paystack.secretKey),
     banking: {
-      localAccount: {
-        bankName: 'Zenith Bank Nigeria',
-        accountName: 'Inkoma Oral Heritage Initiative',
-        accountNumber: '1029384756',
-        currency: 'NGN',
-      },
-      domiciliaryAccount: {
-        bankName: 'Guaranty Trust Bank (GTBank)',
-        accountName: 'Inkoma Global Heritage Ltd',
-        accountNumber: '0293847561',
-        currency: 'USD',
-        swiftCode: 'GTBINGLA',
-      },
+      localAccount,
+      domiciliaryAccount,
     },
-    cryptoWallets: {
-      bitcoin: {
-        symbol: 'BTC',
-        network: 'Bitcoin Mainnet',
-        address: 'bc1q9x3t0g7g78g0dfy876s8fgh6k7l59f0g4d3s8h',
-      },
-      ethereum: {
-        symbol: 'ETH',
-        network: 'Ethereum (ERC-20)',
-        address: '0x71C849204A3b2075D1c29E04f21F1a21C0c2262E',
-      },
-      tether: {
-        symbol: 'USDT',
-        network: 'Tron (TRC-20)',
-        address: 'TYd3r89h2kj8f90sdjf89w7ef98wef9j34kL',
-      },
-    },
+    cryptoWallets,
     patronTiers: [
       {
         id: 'tier-elder-patron',

@@ -2,6 +2,7 @@ import Story from '../models/story.model';
 import User from '../models/user.model';
 import UserRecommendation from '../models/userRecommendation.model';
 import logger from '../utils/logger';
+import { escapeRegex } from '../utils/regex';
 
 const TRENDING_WINDOW_DAYS = 7;
 const DEFAULT_LIMIT = 4;
@@ -62,12 +63,13 @@ export const generateUserRecommendations = async (
   const candidates: any[] = [];
 
   if (preferredCategory) {
+    const prefRe = new RegExp(`^${escapeRegex(preferredCategory)}$`, 'i');
     const personalized = await Story.find({
       ...PUBLISHED_FILTER,
       $or: [
-        { mainGenre: new RegExp(`^${preferredCategory}$`, 'i') },
-        { subGenres: new RegExp(`^${preferredCategory}$`, 'i') },
-        { tags: new RegExp(`^${preferredCategory}$`, 'i') },
+        { mainGenre: prefRe },
+        { subGenres: prefRe },
+        { tags: prefRe },
       ],
     })
       .sort({ likesCount: -1, readsCount: -1 })
