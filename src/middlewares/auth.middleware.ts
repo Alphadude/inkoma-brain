@@ -16,11 +16,16 @@ export const protect = asyncHandler(
       throw new ApiError(401, 'Authentication required. Please log in.');
     }
 
-    const token = authHeader.split(' ')[1];
+    const token = authHeader.split(' ')[1]?.trim();
+    if (!token) {
+      throw new ApiError(401, 'Authentication required. Please log in.');
+    }
 
     let decoded: JwtPayload;
     try {
-      decoded = jwt.verify(token, process.env.JWT_SECRET as string) as JwtPayload;
+      decoded = jwt.verify(token, process.env.JWT_SECRET as string, {
+        algorithms: ['HS256', 'HS384', 'HS512'],
+      }) as JwtPayload;
     } catch (err) {
       if ((err as Error).name === 'TokenExpiredError') {
         throw new ApiError(401, 'Your session has expired. Please log in again.');
@@ -56,9 +61,14 @@ export const optionalAuth = (
     return next();
   }
 
-  const token = authHeader.split(' ')[1];
+  const token = authHeader.split(' ')[1]?.trim();
+  if (!token) {
+    return next();
+  }
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as JwtPayload;
+    const decoded = jwt.verify(token, process.env.JWT_SECRET as string, {
+      algorithms: ['HS256', 'HS384', 'HS512'],
+    }) as JwtPayload;
     if (decoded && decoded.id) {
       req.user = { _id: decoded.id } as any;
     }

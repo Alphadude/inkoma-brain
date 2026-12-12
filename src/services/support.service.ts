@@ -249,6 +249,14 @@ export const verifyDonation = async (reference: string): Promise<any> => {
     return markDonationSuccess(donation);
   }
 
+  // Bank transfer and crypto donations require manual administrator verification
+  if (donation.paymentMethod !== 'paystack') {
+    throw new ApiError(
+      400,
+      'Manual bank transfer and crypto donations require administrator verification.'
+    );
+  }
+
   const paystackSecretKey = env.paystack.secretKey;
   if (donation.paymentMethod === 'paystack' && !paystackSecretKey && env.nodeEnv === 'production') {
     throw new ApiError(503, 'Paystack gateway secret is not configured in production');

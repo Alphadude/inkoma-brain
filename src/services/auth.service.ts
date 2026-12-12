@@ -49,10 +49,13 @@ export const register = async (data: RegisterInput): Promise<RegisterResult> => 
       : ['Folklore & Mythology'];
 
   const user = await User.create({
-    ...data,
-    phone: data.phone?.trim() || undefined,
+    name: data.name,
     email: data.email.toLowerCase(),
+    phone: data.phone?.trim() || undefined,
+    password: data.password,
     preferredCategories,
+    role: 'user',
+    isSuspended: false,
     isEmailVerified: false,
     emailVerificationOtp: hashedOtp,
     emailVerificationOtpExpires: new Date(Date.now() + 10 * 60 * 1000), // 10 minutes expiry
@@ -91,6 +94,10 @@ export const verifyEmail = async (data: VerifyEmailInput): Promise<AuthResult> =
 
   if (!user) {
     throw new ApiError(400, 'Invalid or expired confirmation OTP');
+  }
+
+  if (user.isSuspended) {
+    throw new ApiError(403, 'Your account has been suspended. Please contact support.');
   }
 
   user.isEmailVerified = true;

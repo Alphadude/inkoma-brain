@@ -964,6 +964,116 @@ async function runTestSuite() {
 
     console.log(' [17/17] Admin System Health, Cache Flush, Outbox Retry & Broadcast Announcements verified.');
 
+    // 18. Security & Breach Resistance Audit across all admin endpoints & privilege paths
+    const escalationEmail = `escalation_${timestamp}@example.com`;
+    try {
+      // A. Unauthenticated requests must return 401 on every admin group
+      const adminNoAuthChecks = [
+        ['GET', '/admin/stats'],
+        ['GET', '/admin/users'],
+        ['PATCH', `/admin/users/${readerUser._id}/role`],
+        ['GET', '/admin/stories'],
+        ['DELETE', `/admin/comments/${testStory._id}`],
+        ['GET', '/admin/tickets'],
+        ['GET', '/admin/donations'],
+        ['GET', '/admin/system/health'],
+        ['POST', '/admin/announcements'],
+        ['PUT', `/sections/${testStory._id}/featured`],
+      ];
+      for (const [method, path] of adminNoAuthChecks) {
+        const res = await fetch(`${baseUrl}${path}`, { method });
+        if (res.status !== 401) {
+          throw new Error(`Expected 401 without token on ${method} ${path}, got ${res.status}`);
+        }
+      }
+
+      // B. Forged JWT role claim ('admin') for non-admin user & alg=none JWT must fail
+      const forgedRoleToken = jwt.sign(
+        { id: readerUser._id.toString(), role: 'admin' },
+        process.env.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+      const algNoneToken = `${Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url')}.${Buffer.from(JSON.stringify({ id: adminUser._id.toString(), role: 'admin' })).toString('base64url')}.`;
+
+      const resForged = await fetch(`${baseUrl}/admin/stats`, {
+        headers: { Authorization: `Bearer ${forgedRoleToken}` },
+      });
+      const resAlgNone = await fetch(`${baseUrl}/admin/stats`, {
+        headers: { Authorization: `Bearer ${algNoneToken}` },
+      });
+      const resEmptyBearer = await fetch(`${baseUrl}/admin/stats`, {
+        headers: { Authorization: 'Bearer ' },
+      });
+      if (resForged.status !== 403 || resAlgNone.status !== 401 || resEmptyBearer.status !== 401) {
+        throw new Error(
+          `JWT breach guard failed: forged=${resForged.status}, algNone=${resAlgNone.status}, empty=${resEmptyBearer.status}`
+        );
+      }
+
+      // C. Mass-assignment privilege escalation via register & profile update must be ignored
+      const resEscRegister = await fetch(`${baseUrl}/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Escalation Test',
+          email: escalationEmail,
+          password: 'Password123!',
+          role: 'admin',
+          isEmailVerified: true,
+        }),
+      });
+      if (resEscRegister.status !== 201) {
+        throw new Error(`Register escalation test setup failed: ${resEscRegister.status}`);
+      }
+      const escDbUser = await User.findOne({ email: escalationEmail }).lean();
+      if (!escDbUser || escDbUser.role !== 'user' || escDbUser.isEmailVerified !== false) {
+        throw new Error(`Mass-assignment privilege escalation detected on register: ${JSON.stringify(escDbUser)}`);
+      }
+
+      await fetch(`${baseUrl}/users/me/profile`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${readerToken}` },
+        body: JSON.stringify({ bio: 'Updated bio', role: 'admin', isEmailVerified: true }),
+      });
+      const refreshedReader = await User.findById(readerUser._id).lean();
+      if (refreshedReader.role !== 'user') {
+        throw new Error('Mass-assignment privilege escalation detected on /users/me/profile');
+      }
+
+      // D. Bank transfer / crypto donations cannot be self-verified via public verify endpoint
+      const resBankInit = await fetch(`${baseUrl}/support/donations/initialize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${readerToken}` },
+        body: JSON.stringify({
+          amount: 2500,
+          email: readerEmail,
+          currency: 'NGN',
+          paymentMethod: 'bank_transfer',
+        }),
+      });
+      const bankRef = (await resBankInit.json()).data?.reference;
+      const resPublicSelfVerify = await fetch(`${baseUrl}/support/donations/verify/${bankRef}`, {
+        method: 'POST',
+      });
+      if (resPublicSelfVerify.status !== 400) {
+        throw new Error(`Expected 400 blocking public verify on bank_transfer, got ${resPublicSelfVerify.status}`);
+      }
+
+      // E. Suspending an admin immediately invalidates their existing JWT on admin routes
+      await User.findByIdAndUpdate(adminUser._id, { isSuspended: true });
+      const resSuspendedAdmin = await fetch(`${baseUrl}/admin/stats`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      await User.findByIdAndUpdate(adminUser._id, { isSuspended: false });
+      if (resSuspendedAdmin.status !== 403) {
+        throw new Error(`Expected 403 for suspended admin token, got ${resSuspendedAdmin.status}`);
+      }
+    } finally {
+      await User.deleteOne({ email: escalationEmail });
+    }
+
+    console.log(' [18/18] Admin Breach Resistance & Security Guards (401/403, forged JWT, mass-assignment, self-verify block, suspension) verified.');
+
     console.log('\n ALL P-STACK REFACTORS & REGRESSION TESTS PASSED! \n');
   } finally {
     const storyIds = [testStory?._id, importedStoryId, autoTaggedStory?._id, largeBodyStory?._id]
