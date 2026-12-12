@@ -12,6 +12,10 @@ import {
   updateStoryTagsSchema,
   toggleStoryFeaturedSchema,
   pinDiscussionSchema,
+  adminTicketsQuerySchema,
+  updateTicketSchema,
+  adminDonationsQuerySchema,
+  verifyDonationSchema,
 } from './schemas/admin.schema';
 
 const router = Router();
@@ -61,5 +65,17 @@ router.patch('/stories/:id/featured', validate(toggleStoryFeaturedSchema), admin
 router.delete('/comments/:commentId', adminController.deleteComment);
 router.delete('/discussions/:id', adminController.deleteDiscussion);
 router.patch('/discussions/:id/pin', validate(pinDiscussionSchema), adminController.pinDiscussion);
+
+/**
+ * Support Tickets & Patronage Donations
+ * @route   GET   /api/v1/admin/tickets              — List & filter support tickets (Admin only)
+ * @route   PATCH /api/v1/admin/tickets/:id          — Update ticket status/priority/note (Admin only)
+ * @route   GET   /api/v1/admin/donations            — List & filter donations/tips (Admin only)
+ * @route   PATCH /api/v1/admin/donations/:id/verify — Manually verify bank/crypto donation (Admin only)
+ */
+router.get('/tickets', validate(adminTicketsQuerySchema, 'query'), adminController.getTickets);
+router.patch('/tickets/:id', validate(updateTicketSchema), adminController.updateTicket);
+router.get('/donations', validate(adminDonationsQuerySchema, 'query'), adminController.getDonations);
+router.patch('/donations/:id/verify', validate(verifyDonationSchema), adminController.verifyDonation);
 
 export default router;

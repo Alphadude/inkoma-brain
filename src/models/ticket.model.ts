@@ -20,6 +20,9 @@ export interface ISupportTicket extends Document {
   message: string;
   priority: TicketPriority;
   status: TicketStatus;
+  adminNote?: string;
+  resolvedBy?: Types.ObjectId;
+  resolvedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -81,6 +84,18 @@ const ticketSchema = new Schema<ISupportTicket>(
       enum: ['open', 'in_progress', 'resolved', 'closed'],
       default: 'open',
       index: true,
+    },
+    adminNote: {
+      type: String,
+      trim: true,
+      maxlength: [2000, 'Admin note cannot exceed 2000 characters'],
+    },
+    resolvedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    resolvedAt: {
+      type: Date,
     },
   },
   { timestamps: true }

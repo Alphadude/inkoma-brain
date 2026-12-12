@@ -287,6 +287,62 @@ export const verifyDonation = async (reference: string): Promise<any> => {
 };
 
 /**
+ * Manually confirms or rejects a bank_transfer/crypto (or pending) donation (Admin only).
+ * Shares idempotent markDonationSuccess handling with Paystack verification & webhooks.
+ */
+export const adminVerifyDonation = async (
+  donationId: string,
+  adminUserId: string,
+  status: 'success' | 'failed' = 'success',
+  note?: string
+): Promise<any> => {
+  if (!Types.ObjectId.isValid(donationId)) {
+    throw new ApiError(400, 'Invalid donation ID');
+  }
+
+  const donation = await Donation.findById(donationId);
+  if (!donation) {
+    throw new ApiError(404, 'Donation not found');
+  }
+
+  if (status === 'failed') {
+    if (donation.status === 'success') {
+      throw new ApiError(400, 'Already verified donations cannot be marked as failed');
+    }
+    donation.status = 'failed';
+    donation.metadata = {
+      ...(donation.metadata || {}),
+      verifiedBy: adminUserId,
+      verifiedAt: new Date().toISOString(),
+      ...(note ? { adminNote: note } : {}),
+    };
+    await donation.save();
+    return {
+      id: donation._id.toString(),
+      reference: donation.reference,
+      status: donation.status,
+      amount: donation.amount,
+      currency: donation.currency,
+      donorName: donation.donorName,
+      message: 'Donation marked as failed.',
+    };
+  }
+
+  donation.metadata = {
+    ...(donation.metadata || {}),
+    verifiedBy: adminUserId,
+    verifiedAt: new Date().toISOString(),
+    ...(note ? { adminNote: note } : {}),
+  };
+
+  const result = await markDonationSuccess(donation);
+  return {
+    id: donation._id.toString(),
+    ...result,
+  };
+};
+
+/**
  * Processes Paystack webhook events (`charge.success`) with HMAC SHA-512 verification.
  */
 export const handlePaystackWebhook = async (

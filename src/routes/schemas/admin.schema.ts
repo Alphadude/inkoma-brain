@@ -58,3 +58,36 @@ export const toggleStoryFeaturedSchema = Joi.object({
 export const pinDiscussionSchema = Joi.object({
   isPinned: Joi.boolean().required(),
 });
+
+export const adminTicketsQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(20),
+  status: Joi.string().valid('open', 'in_progress', 'resolved', 'closed').optional(),
+  priority: Joi.string().valid('low', 'normal', 'high').optional(),
+  category: Joi.string()
+    .valid('General', 'Storyteller Support', 'Billing & Patronage', 'Technical Bug', 'Lore Preservation')
+    .optional(),
+  search: Joi.string().trim().allow('').optional(),
+  sortBy: Joi.string().valid('newest', 'oldest').default('newest'),
+});
+
+export const updateTicketSchema = Joi.object({
+  status: Joi.string().valid('open', 'in_progress', 'resolved', 'closed').optional(),
+  priority: Joi.string().valid('low', 'normal', 'high').optional(),
+  adminNote: Joi.string().trim().max(2000).allow('').optional(),
+}).or('status', 'priority', 'adminNote');
+
+export const adminDonationsQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(20),
+  status: Joi.string().valid('pending', 'success', 'failed').optional(),
+  paymentMethod: Joi.string().valid('paystack', 'bank_transfer', 'crypto').optional(),
+  targetType: Joi.string().valid('platform', 'author').optional(),
+  search: Joi.string().trim().allow('').optional(),
+  sortBy: Joi.string().valid('newest', 'oldest', 'amount').default('newest'),
+});
+
+export const verifyDonationSchema = Joi.object({
+  status: Joi.string().valid('success', 'failed').default('success'),
+  note: Joi.string().trim().max(500).allow('').optional(),
+});

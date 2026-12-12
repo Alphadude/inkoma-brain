@@ -4,7 +4,7 @@ import Story from '../models/story.model';
 import Comment from '../models/comment.model';
 import Discussion from '../models/discussion.model';
 import Donation from '../models/donation.model';
-import SupportTicket from '../models/ticket.model';
+import SupportTicket, { TicketCategory, TicketPriority, TicketStatus } from '../models/ticket.model';
 import Outbox from '../models/outbox.model';
 import ApiError from '../utils/ApiError';
 import { escapeRegex } from '../utils/regex';
@@ -14,6 +14,7 @@ import { publishEvent } from './outbox.service';
 import { invalidateAllStoryFeedCaches, setStoryFeatured } from './story.service';
 import { deleteComment as deleteCommentByRole } from './comment.service';
 import { deleteDiscussion as deleteDiscussionByRole } from './discussion.service';
+import { adminVerifyDonation } from './support.service';
 import { STORY_PUBLISHED, STORY_UNPUBLISHED, STORY_UPDATED } from '../events/types';
 import { UserRole } from '../interfaces/user.interface';
 import { StoryStatus } from '../interfaces/story.interface';
@@ -788,6 +789,247 @@ export const pinAdminDiscussion = async (
   return discussion;
 };
 
+export interface AdminTicketsQuery {
+  page?: number;
+  limit?: number;
+  status?: TicketStatus;
+  priority?: TicketPriority;
+  category?: TicketCategory;
+  search?: string;
+  sortBy?: 'newest' | 'oldest';
+}
+
+/**
+ * Lists and filters Help Center support tickets (Admin only).
+ */
+export const listAdminTickets = async (
+  params: AdminTicketsQuery
+): Promise<{
+  tickets: any[];
+  statusCounts: Record<string, number>;
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}> => {
+  const page = Math.max(1, Number(params.page) || 1);
+  const limit = Math.max(1, Math.min(100, Number(params.limit) || 20));
+  const skip = (page - 1) * limit;
+
+  const filter: Record<string, any> = {};
+  if (params.status) filter.status = params.status;
+  if (params.priority) filter.priority = params.priority;
+  if (params.category) filter.category = params.category;
+
+  if (params.search && params.search.trim()) {
+    const searchRe = new RegExp(escapeRegex(params.search.trim()), 'i');
+    filter.$or = [
+      { ticketNumber: searchRe },
+      { name: searchRe },
+      { email: searchRe },
+      { subject: searchRe },
+      { message: searchRe },
+    ];
+  }
+
+  const sort: Record<string, any> = params.sortBy === 'oldest' ? { createdAt: 1 } : { createdAt: -1 };
+
+  const [tickets, total, statusBuckets] = await Promise.all([
+    SupportTicket.find(filter)
+      .populate('user', 'name username penName email')
+      .populate('resolvedBy', 'name username')
+      .sort(sort)
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    SupportTicket.countDocuments(filter),
+    SupportTicket.aggregate([
+      { $group: { _id: '$status', count: { $sum: 1 } } },
+    ]),
+  ]);
+
+  const statusCounts: Record<string, number> = {
+    open: 0,
+    in_progress: 0,
+    resolved: 0,
+    closed: 0,
+  };
+  for (const row of statusBuckets) {
+    if (row._id) statusCounts[row._id] = row.count;
+  }
+
+  return {
+    tickets,
+    statusCounts,
+    total,
+    page,
+    limit,
+    totalPages: Math.ceil(total / limit) || 1,
+  };
+};
+
+/**
+ * Updates a support ticket's status, priority, or admin note (Admin only).
+ */
+export const updateAdminTicket = async (
+  ticketId: string,
+  adminUserId: string,
+  payload: { status?: TicketStatus; priority?: TicketPriority; adminNote?: string }
+): Promise<any> => {
+  if (!Types.ObjectId.isValid(ticketId)) {
+    throw new ApiError(400, 'Invalid ticket ID');
+  }
+
+  const ticket = await SupportTicket.findById(ticketId);
+  if (!ticket) {
+    throw new ApiError(404, 'Support ticket not found');
+  }
+
+  const prevStatus = ticket.status;
+  if (payload.status) {
+    ticket.status = payload.status;
+    if (payload.status === 'resolved' || payload.status === 'closed') {
+      ticket.resolvedBy = new Types.ObjectId(adminUserId);
+      ticket.resolvedAt = new Date();
+    } else if (payload.status === 'open') {
+      ticket.resolvedBy = undefined;
+      ticket.resolvedAt = undefined;
+    }
+  }
+  if (payload.priority) {
+    ticket.priority = payload.priority;
+  }
+  if (typeof payload.adminNote === 'string') {
+    ticket.adminNote = payload.adminNote.trim();
+  }
+
+  await ticket.save();
+
+  if (ticket.user && (payload.status && payload.status !== prevStatus)) {
+    try {
+      await createNotification({
+        recipient: ticket.user,
+        actor: adminUserId,
+        actorName: 'Inkoma Support',
+        type: 'system',
+        title: `Ticket ${ticket.ticketNumber} Updated`,
+        message: `Your support ticket "${ticket.subject}" is now marked as ${ticket.status.replace('_', ' ')}.`,
+        link: '/help',
+        metadata: { ticketId: ticket._id, ticketNumber: ticket.ticketNumber, status: ticket.status },
+      });
+    } catch {
+      // Non-blocking notification
+    }
+  }
+
+  return ticket;
+};
+
+export interface AdminDonationsQuery {
+  page?: number;
+  limit?: number;
+  status?: 'pending' | 'success' | 'failed';
+  paymentMethod?: 'paystack' | 'bank_transfer' | 'crypto';
+  targetType?: 'platform' | 'author';
+  search?: string;
+  sortBy?: 'newest' | 'oldest' | 'amount';
+}
+
+/**
+ * Lists and filters platform & author patronage donations (Admin only).
+ */
+export const listAdminDonations = async (
+  params: AdminDonationsQuery
+): Promise<{
+  donations: any[];
+  summary: { byCurrency: Record<string, { totalAmount: number; count: number }> };
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}> => {
+  const page = Math.max(1, Number(params.page) || 1);
+  const limit = Math.max(1, Math.min(100, Number(params.limit) || 20));
+  const skip = (page - 1) * limit;
+
+  const filter: Record<string, any> = {};
+  if (params.status) filter.status = params.status;
+  if (params.paymentMethod) filter.paymentMethod = params.paymentMethod;
+  if (params.targetType) filter.targetType = params.targetType;
+
+  if (params.search && params.search.trim()) {
+    const searchRe = new RegExp(escapeRegex(params.search.trim()), 'i');
+    filter.$or = [
+      { reference: searchRe },
+      { donorName: searchRe },
+      { donorEmail: searchRe },
+    ];
+  }
+
+  let sort: Record<string, any> = { createdAt: -1 };
+  if (params.sortBy === 'oldest') {
+    sort = { createdAt: 1 };
+  } else if (params.sortBy === 'amount') {
+    sort = { amount: -1, createdAt: -1 };
+  }
+
+  const [donations, total, verifiedTotals] = await Promise.all([
+    Donation.find(filter)
+      .populate('donor', 'name username penName email')
+      .populate('author', 'name username penName')
+      .sort(sort)
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Donation.countDocuments(filter),
+    Donation.aggregate([
+      { $match: { status: 'success' } },
+      {
+        $group: {
+          _id: '$currency',
+          totalAmount: { $sum: '$amount' },
+          count: { $sum: 1 },
+        },
+      },
+    ]),
+  ]);
+
+  const byCurrency: Record<string, { totalAmount: number; count: number }> = {};
+  for (const row of verifiedTotals) {
+    if (row._id) {
+      byCurrency[row._id] = {
+        totalAmount: row.totalAmount || 0,
+        count: row.count || 0,
+      };
+    }
+  }
+
+  return {
+    donations,
+    summary: { byCurrency },
+    total,
+    page,
+    limit,
+    totalPages: Math.ceil(total / limit) || 1,
+  };
+};
+
+/**
+ * Manually confirms or rejects a bank transfer, crypto, or pending donation (Admin only).
+ */
+export const verifyAdminDonation = async (
+  donationId: string,
+  adminUserId: string,
+  payload: { status?: 'success' | 'failed'; note?: string }
+): Promise<any> => {
+  return adminVerifyDonation(
+    donationId,
+    adminUserId,
+    payload.status || 'success',
+    payload.note
+  );
+};
+
 export default {
   getPlatformStats,
   listUsers,
@@ -803,4 +1045,8 @@ export default {
   deleteAdminComment,
   deleteAdminDiscussion,
   pinAdminDiscussion,
+  listAdminTickets,
+  updateAdminTicket,
+  listAdminDonations,
+  verifyAdminDonation,
 };

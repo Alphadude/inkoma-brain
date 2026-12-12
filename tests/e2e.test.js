@@ -772,6 +772,96 @@ async function runTestSuite() {
 
     console.log(' [15/15] Admin Community & Comment Moderation (delete comment/replies, pin/unpin, delete discussion) verified.');
 
+    // 16. Admin Group 5: Support Tickets & Donations (Patronage)
+    // A. List & update support ticket submitted by reader in step [6]
+    const resListTickets = await fetch(`${baseUrl}/admin/tickets?search=${encodeURIComponent(readerEmail)}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const listTicketsJson = await resListTickets.json();
+    const targetTicket = listTicketsJson.data?.tickets?.[0];
+    if (resListTickets.status !== 200 || !targetTicket?._id) {
+      throw new Error(`Admin list tickets failed: ${JSON.stringify(listTicketsJson)}`);
+    }
+
+    const resNonAdminTicket = await fetch(`${baseUrl}/admin/tickets/${targetTicket._id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${readerToken}` },
+      body: JSON.stringify({ status: 'resolved' }),
+    });
+    if (resNonAdminTicket.status !== 403) {
+      throw new Error(`Expected 403 for non-admin updating ticket, got ${resNonAdminTicket.status}`);
+    }
+
+    const resUpdateTicket = await fetch(`${baseUrl}/admin/tickets/${targetTicket._id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        status: 'resolved',
+        priority: 'high',
+        adminNote: 'Shared Ashanti archive bibliography link via support reply.',
+      }),
+    });
+    const updateTicketJson = await resUpdateTicket.json();
+    if (
+      resUpdateTicket.status !== 200 ||
+      updateTicketJson.data?.ticket?.status !== 'resolved' ||
+      updateTicketJson.data?.ticket?.priority !== 'high' ||
+      !updateTicketJson.data?.ticket?.resolvedAt
+    ) {
+      throw new Error(`Admin update ticket failed: ${JSON.stringify(updateTicketJson)}`);
+    }
+
+    // B. Initialize bank_transfer author tip donation, list in admin, verify manually, test guards
+    const resInitTip = await fetch(`${baseUrl}/support/donations/initialize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${readerToken}` },
+      body: JSON.stringify({
+        amount: 5000,
+        email: readerEmail,
+        currency: 'NGN',
+        targetType: 'author',
+        authorId: authorUser._id.toString(),
+        paymentMethod: 'bank_transfer',
+      }),
+    });
+    const initTipJson = await resInitTip.json();
+    const tipRef = initTipJson.data?.reference;
+    if (resInitTip.status !== 201 || !tipRef) {
+      throw new Error(`Bank transfer donation init failed: ${resInitTip.status}`);
+    }
+
+    const resListDonations = await fetch(
+      `${baseUrl}/admin/donations?paymentMethod=bank_transfer&search=${encodeURIComponent(tipRef)}`,
+      { headers: { Authorization: `Bearer ${adminToken}` } }
+    );
+    const listDonationsJson = await resListDonations.json();
+    const targetDonation = listDonationsJson.data?.donations?.[0];
+    if (resListDonations.status !== 200 || !targetDonation?._id || targetDonation.status !== 'pending') {
+      throw new Error(`Admin list donations failed: ${JSON.stringify(listDonationsJson)}`);
+    }
+
+    const resVerifyDonation = await fetch(`${baseUrl}/admin/donations/${targetDonation._id}/verify`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ status: 'success', note: 'Bank alert matched NIP ref.' }),
+    });
+    const verifyDonationJson = await resVerifyDonation.json();
+    if (resVerifyDonation.status !== 200 || verifyDonationJson.data?.status !== 'success') {
+      throw new Error(`Admin verify donation failed: ${JSON.stringify(verifyDonationJson)}`);
+    }
+
+    // Guard: cannot revert already-verified donation to failed
+    const resRevertDonation = await fetch(`${baseUrl}/admin/donations/${targetDonation._id}/verify`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ status: 'failed' }),
+    });
+    if (resRevertDonation.status !== 400) {
+      throw new Error(`Expected 400 reverting verified donation, got ${resRevertDonation.status}`);
+    }
+
+    console.log(' [16/16] Admin Support Tickets & Donations Verification (list, update, manual verify) verified.');
+
     console.log('\n ALL P-STACK REFACTORS & REGRESSION TESTS PASSED! \n');
   } finally {
     const storyIds = [testStory?._id, importedStoryId, autoTaggedStory?._id, largeBodyStory?._id]
@@ -789,6 +879,7 @@ async function runTestSuite() {
     await Notification.deleteMany({ recipient: { $in: [authorUser?._id, readerUser?._id] } });
     await Discussion.deleteMany({ author: { $in: [authorUser?._id, readerUser?._id] } });
     await SupportTicket.deleteMany({ email: readerEmail });
+    await Donation.deleteMany({ donorEmail: readerEmail });
     if (readerUser) await UserRecommendation.deleteMany({ userId: readerUser._id.toString() });
     if (authorUser) await UserRecommendation.deleteMany({ userId: authorUser._id.toString() });
     await mongoose.disconnect();

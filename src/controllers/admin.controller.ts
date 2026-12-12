@@ -164,3 +164,47 @@ export const pinDiscussion = asyncHandler(async (req: Request, res: Response): P
     )
   );
 });
+
+/**
+ * GET /api/v1/admin/tickets
+ * List & filter Help Center support tickets (Admin only).
+ */
+export const getTickets = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const result = await adminService.listAdminTickets(req.query as any);
+  res.status(200).json(new ApiResponse(200, result, 'Support tickets retrieved successfully'));
+});
+
+/**
+ * PATCH /api/v1/admin/tickets/:id
+ * Update support ticket status, priority, or admin note (Admin only).
+ */
+export const updateTicket = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const ticket = await adminService.updateAdminTicket(
+    req.params['id']!,
+    req.user!._id.toString(),
+    req.body
+  );
+  res.status(200).json(new ApiResponse(200, { ticket }, 'Support ticket updated successfully'));
+});
+
+/**
+ * GET /api/v1/admin/donations
+ * List & filter platform and author donations (Admin only).
+ */
+export const getDonations = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const result = await adminService.listAdminDonations(req.query as any);
+  res.status(200).json(new ApiResponse(200, result, 'Donations retrieved successfully'));
+});
+
+/**
+ * PATCH /api/v1/admin/donations/:id/verify
+ * Manually verify or reject a bank_transfer/crypto donation (Admin only).
+ */
+export const verifyDonation = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const result = await adminService.verifyAdminDonation(
+    req.params['id']!,
+    req.user!._id.toString(),
+    req.body
+  );
+  res.status(200).json(new ApiResponse(200, result, result.message || 'Donation status updated'));
+});
