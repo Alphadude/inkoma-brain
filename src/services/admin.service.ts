@@ -10,7 +10,11 @@ import ApiError from '../utils/ApiError';
 import { escapeRegex } from '../utils/regex';
 import cacheService from './cache.service';
 import { createNotification } from './notification.service';
+import { publishEvent } from './outbox.service';
+import { invalidateAllStoryFeedCaches, setStoryFeatured } from './story.service';
+import { STORY_PUBLISHED, STORY_UNPUBLISHED, STORY_UPDATED } from '../events/types';
 import { UserRole } from '../interfaces/user.interface';
+import { StoryStatus } from '../interfaces/story.interface';
 
 export interface PlatformStatsResult {
   users: {
@@ -516,6 +520,228 @@ export const revokeUserBadge = async (targetUserId: string, badgeId: string): Pr
   return user;
 };
 
+export interface AdminStoriesQuery {
+  page?: number;
+  limit?: number;
+  search?: string;
+  status?: StoryStatus;
+  featured?: boolean;
+  tradition?: string;
+  mainGenre?: string;
+  author?: string;
+  sortBy?: 'newest' | 'oldest' | 'trending' | 'most_liked';
+}
+
+/**
+ * Lists all stories (including drafts) for admin moderation and editorial curation.
+ */
+export const listAdminStories = async (
+  params: AdminStoriesQuery
+): Promise<{
+  stories: any[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}> => {
+  const page = Math.max(1, Number(params.page) || 1);
+  const limit = Math.max(1, Math.min(100, Number(params.limit) || 20));
+  const skip = (page - 1) * limit;
+
+  const filter: Record<string, any> = {};
+  if (params.status) filter.status = params.status;
+  if (typeof params.featured === 'boolean') {
+    filter.featured = params.featured ? true : { $ne: true };
+  }
+  if (params.tradition) {
+    filter.tradition = new RegExp(`^${escapeRegex(params.tradition)}$`, 'i');
+  }
+  if (params.mainGenre) {
+    filter.mainGenre = new RegExp(`^${escapeRegex(params.mainGenre)}$`, 'i');
+  }
+  if (params.author) {
+    if (Types.ObjectId.isValid(params.author)) {
+      filter.author = new Types.ObjectId(params.author);
+    } else {
+      const authorRe = new RegExp(escapeRegex(params.author), 'i');
+      filter.$and = [...(filter.$and || []), { $or: [{ authorName: authorRe }, { authorPenName: authorRe }] }];
+    }
+  }
+  if (params.search && params.search.trim()) {
+    const searchRe = new RegExp(escapeRegex(params.search.trim()), 'i');
+    filter.$and = [
+      ...(filter.$and || []),
+      {
+        $or: [
+          { title: searchRe },
+          { synopsis: searchRe },
+          { authorName: searchRe },
+          { authorPenName: searchRe },
+          { tags: searchRe },
+        ],
+      },
+    ];
+  }
+
+  let sort: Record<string, any> = { createdAt: -1 };
+  if (params.sortBy === 'oldest') {
+    sort = { createdAt: 1 };
+  } else if (params.sortBy === 'trending') {
+    sort = { readsCount: -1, likesCount: -1, updatedAt: -1 };
+  } else if (params.sortBy === 'most_liked') {
+    sort = { likesCount: -1, readsCount: -1, createdAt: -1 };
+  }
+
+  const [stories, total] = await Promise.all([
+    Story.find(filter)
+      .select(
+        'title slug coverImage mainGenre subGenres tradition tags status featured featuredAt author authorName authorPenName totalChapters estimatedReadTime readsCount likesCount bookmarksCount commentsCount publishedAt createdAt updatedAt'
+      )
+      .sort(sort)
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Story.countDocuments(filter),
+  ]);
+
+  return {
+    stories,
+    total,
+    page,
+    limit,
+    totalPages: Math.ceil(total / limit) || 1,
+  };
+};
+
+/**
+ * Updates a story's publication status (publish, complete, or takedown to draft),
+ * refreshing caches, emitting outbox events, and notifying the author.
+ */
+export const updateAdminStoryStatus = async (
+  storyId: string,
+  actorUserId: string,
+  payload: { status: StoryStatus; reason?: string }
+): Promise<any> => {
+  if (!Types.ObjectId.isValid(storyId)) {
+    throw new ApiError(400, 'Invalid story ID');
+  }
+
+  const story = await Story.findById(storyId);
+  if (!story) {
+    throw new ApiError(404, 'Story not found');
+  }
+
+  const prevStatus = story.status;
+  const nextStatus = payload.status;
+  const wasPublished = prevStatus === 'ongoing' || prevStatus === 'completed';
+  const willBePublished = nextStatus === 'ongoing' || nextStatus === 'completed';
+  const now = new Date();
+
+  story.status = nextStatus;
+  if (!wasPublished && willBePublished) {
+    if (!story.tags.includes('New Release')) {
+      story.tags = ['New Release', ...story.tags];
+    }
+    story.publishedAt = story.publishedAt || now;
+  }
+  await story.save({ validateBeforeSave: false });
+
+  await invalidateAllStoryFeedCaches();
+
+  if (!wasPublished && willBePublished) {
+    await cacheService.addToSortedSet(
+      'feed:new_releases',
+      new Date(story.publishedAt || now).getTime(),
+      story._id.toString()
+    );
+    await publishEvent(STORY_PUBLISHED, {
+      storyId: story._id.toString(),
+      title: story.title,
+      status: story.status,
+    });
+  } else if (wasPublished && !willBePublished) {
+    await publishEvent(STORY_UNPUBLISHED, {
+      storyId: story._id.toString(),
+      title: story.title,
+      status: story.status,
+    });
+  } else {
+    await publishEvent(STORY_UPDATED, {
+      storyId: story._id.toString(),
+      title: story.title,
+      status: story.status,
+    });
+  }
+
+  if (prevStatus !== nextStatus && story.author) {
+    const actionLabel = willBePublished ? 'published' : 'moved to draft';
+    const reasonSuffix = payload.reason?.trim() ? ` Reason: ${payload.reason.trim()}` : '';
+    try {
+      await createNotification({
+        recipient: story.author,
+        actor: actorUserId,
+        actorName: 'Inkoma Editorial',
+        type: 'system',
+        title: `Story Status Updated: ${story.title}`,
+        message: `Your manuscript "${story.title}" has been ${actionLabel} by an administrator.${reasonSuffix}`,
+        link: `/story/${story.slug || story._id}`,
+        metadata: { storyId: story._id, status: nextStatus },
+      });
+    } catch {
+      // Non-blocking notification
+    }
+  }
+
+  return story;
+};
+
+/**
+ * Curates editorial tags on a story (replace via `tags` or increment via `add`/`remove`).
+ */
+export const updateAdminStoryTags = async (
+  storyId: string,
+  payload: { tags?: string[]; add?: string[]; remove?: string[] }
+): Promise<any> => {
+  if (!Types.ObjectId.isValid(storyId)) {
+    throw new ApiError(400, 'Invalid story ID');
+  }
+
+  const story = await Story.findById(storyId);
+  if (!story) {
+    throw new ApiError(404, 'Story not found');
+  }
+
+  let nextTags = new Set<string>(
+    Array.isArray(payload.tags) ? payload.tags.map((t) => t.trim()).filter(Boolean) : story.tags || []
+  );
+
+  if (Array.isArray(payload.add)) {
+    for (const t of payload.add) {
+      const clean = t.trim();
+      if (clean) nextTags.add(clean);
+    }
+  }
+
+  if (Array.isArray(payload.remove)) {
+    const removeLower = new Set(payload.remove.map((t) => t.trim().toLowerCase()).filter(Boolean));
+    nextTags = new Set(Array.from(nextTags).filter((t) => !removeLower.has(t.toLowerCase())));
+  }
+
+  story.tags = Array.from(nextTags);
+  await story.save({ validateBeforeSave: false });
+
+  await invalidateAllStoryFeedCaches();
+  await publishEvent(STORY_UPDATED, {
+    storyId: story._id.toString(),
+    title: story.title,
+    status: story.status,
+  });
+
+  return story;
+};
+
+export const toggleAdminStoryFeatured = setStoryFeatured;
+
 export default {
   getPlatformStats,
   listUsers,
@@ -524,4 +750,8 @@ export default {
   updateUserStatus,
   awardUserBadge,
   revokeUserBadge,
+  listAdminStories,
+  updateAdminStoryStatus,
+  updateAdminStoryTags,
+  toggleAdminStoryFeatured,
 };

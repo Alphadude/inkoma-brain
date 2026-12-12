@@ -338,14 +338,7 @@ export const updateStory = async (
   }
 
   if (unpublishing) {
-    await Promise.all([
-      cacheService.del(NEW_RELEASES_CACHE_KEY),
-      cacheService.del(RECENTLY_UPDATED_CACHE_KEY),
-      cacheService.del(FEATURED_CACHE_KEY),
-      cacheService.del(TRADITIONS_CACHE_KEY),
-      cacheService.del('feed:trending:10'),
-      cacheService.del('feed:highest_rated:10'),
-    ]);
+    await invalidateAllStoryFeedCaches();
     await publishEvent(STORY_UNPUBLISHED, {
       storyId: story._id.toString(),
       title: story.title,
@@ -468,14 +461,7 @@ export const deleteStory = async (
 
   await Story.deleteOne({ _id: story._id });
 
-  await Promise.all([
-    cacheService.del(NEW_RELEASES_CACHE_KEY),
-    cacheService.del(RECENTLY_UPDATED_CACHE_KEY),
-    cacheService.del(FEATURED_CACHE_KEY),
-    cacheService.del(TRADITIONS_CACHE_KEY),
-    cacheService.del('feed:trending:10'),
-    cacheService.del('feed:highest_rated:10'),
-  ]);
+  await invalidateAllStoryFeedCaches();
 
   await publishEvent(STORY_DELETED, {
     storyId: story._id.toString(),
@@ -960,4 +946,50 @@ export const getHomeFeed = async (
     recentlyUpdated: recentlyUpdated.map(formatStory),
     topAuthors: topAuthors.map(formatAuthor),
   };
+};
+
+/**
+ * Invalidates all cached story feed and catalogue keys in Valkey / memory.
+ */
+export const invalidateAllStoryFeedCaches = async (): Promise<void> => {
+  await Promise.all([
+    cacheService.del(NEW_RELEASES_CACHE_KEY),
+    cacheService.del(RECENTLY_UPDATED_CACHE_KEY),
+    cacheService.del(FEATURED_CACHE_KEY),
+    cacheService.del(TRADITIONS_CACHE_KEY),
+    cacheService.del('feed:trending:10'),
+    cacheService.del('feed:highest_rated:10'),
+  ]);
+};
+
+/**
+ * Marks a story as featured or unfeatured (shared across sections & admin routes).
+ */
+export const setStoryFeatured = async (
+  storyId: string,
+  featured: boolean,
+  actorUserId: string
+): Promise<IStory> => {
+  if (!Types.ObjectId.isValid(storyId)) {
+    throw new ApiError(400, 'Invalid story ID');
+  }
+
+  const story = await Story.findById(storyId);
+  if (!story) {
+    throw new ApiError(404, 'Story not found');
+  }
+
+  story.featured = featured;
+  story.featuredAt = featured ? new Date() : undefined;
+  story.featuredBy = featured ? actorUserId : undefined;
+  await story.save({ validateBeforeSave: false });
+
+  await cacheService.del(FEATURED_CACHE_KEY);
+  await publishEvent(STORY_UPDATED, {
+    storyId: story._id.toString(),
+    title: story.title,
+    status: story.status,
+  });
+
+  return story;
 };

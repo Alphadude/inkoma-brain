@@ -7,6 +7,10 @@ import {
   updateUserRoleSchema,
   updateUserStatusSchema,
   awardBadgeSchema,
+  adminStoriesQuerySchema,
+  updateStoryStatusSchema,
+  updateStoryTagsSchema,
+  toggleStoryFeaturedSchema,
 } from './schemas/admin.schema';
 
 const router = Router();
@@ -34,5 +38,17 @@ router.patch('/users/:id/role', validate(updateUserRoleSchema), adminController.
 router.patch('/users/:id/status', validate(updateUserStatusSchema), adminController.updateUserStatus);
 router.post('/users/:id/badges', validate(awardBadgeSchema), adminController.awardBadge);
 router.delete('/users/:id/badges/:badgeId', adminController.revokeBadge);
+
+/**
+ * Story Moderation & Editorial Curation
+ * @route   GET   /api/v1/admin/stories              — List all stories incl. drafts (Admin only)
+ * @route   PATCH /api/v1/admin/stories/:id/status   — Publish or takedown story (Admin only)
+ * @route   PATCH /api/v1/admin/stories/:id/tags     — Curate editorial tags (Admin only)
+ * @route   PATCH /api/v1/admin/stories/:id/featured — Toggle featured status (Admin only)
+ */
+router.get('/stories', validate(adminStoriesQuerySchema, 'query'), adminController.getStories);
+router.patch('/stories/:id/status', validate(updateStoryStatusSchema), adminController.updateStoryStatus);
+router.patch('/stories/:id/tags', validate(updateStoryTagsSchema), adminController.updateStoryTags);
+router.patch('/stories/:id/featured', validate(toggleStoryFeaturedSchema), adminController.toggleStoryFeatured);
 
 export default router;

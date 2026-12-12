@@ -77,3 +77,50 @@ export const revokeBadge = asyncHandler(async (req: Request, res: Response): Pro
   const user = await adminService.revokeUserBadge(req.params['id']!, req.params['badgeId']!);
   res.status(200).json(new ApiResponse(200, { user }, 'Badge revoked successfully'));
 });
+
+/**
+ * GET /api/v1/admin/stories
+ * List all stories across draft/ongoing/completed statuses (Admin only).
+ */
+export const getStories = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const result = await adminService.listAdminStories(req.query as any);
+  res.status(200).json(new ApiResponse(200, result, 'Stories fetched successfully'));
+});
+
+/**
+ * PATCH /api/v1/admin/stories/:id/status
+ * Publish, complete, or takedown a story to draft (Admin only).
+ */
+export const updateStoryStatus = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const story = await adminService.updateAdminStoryStatus(
+    req.params['id']!,
+    req.user!._id.toString(),
+    req.body
+  );
+  res.status(200).json(new ApiResponse(200, { story }, 'Story status updated successfully'));
+});
+
+/**
+ * PATCH /api/v1/admin/stories/:id/tags
+ * Curate editorial tags on a story (Admin only).
+ */
+export const updateStoryTags = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const story = await adminService.updateAdminStoryTags(req.params['id']!, req.body);
+  res.status(200).json(new ApiResponse(200, { story }, 'Story tags updated successfully'));
+});
+
+/**
+ * PATCH /api/v1/admin/stories/:id/featured
+ * Feature or unfeature a story for editorial placement (Admin only).
+ */
+export const toggleStoryFeatured = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const { featured } = req.body as { featured: boolean };
+  const story = await adminService.toggleAdminStoryFeatured(
+    req.params['id']!,
+    featured,
+    req.user!._id.toString()
+  );
+  res.status(200).json(
+    new ApiResponse(200, { story }, featured ? 'Story featured successfully' : 'Story unfeatured successfully')
+  );
+});

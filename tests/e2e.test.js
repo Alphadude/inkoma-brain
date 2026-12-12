@@ -554,7 +554,78 @@ async function runTestSuite() {
       throw new Error('Badge revoke failed');
     }
 
-    console.log(' [13/13] Admin User Management (list, detail, role, suspend, badges) verified.');
+    console.log(' [13/14] Admin User Management (list, detail, role, suspend, badges) verified.');
+
+    // 14. Admin Story Moderation & Editorial Curation (Group 3)
+    const resDraftsList = await fetch(`${baseUrl}/admin/stories?status=draft`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const draftsJson = await resDraftsList.json();
+    if (
+      resDraftsList.status !== 200 ||
+      !draftsJson.data.stories.some((s) => s._id === importedStoryId.toString())
+    ) {
+      throw new Error('Admin stories list did not include draft story');
+    }
+
+    // Publish draft story
+    const resPublishStory = await fetch(`${baseUrl}/admin/stories/${importedStoryId}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ status: 'ongoing' }),
+    });
+    if (resPublishStory.status !== 200) {
+      throw new Error(`Admin publish story failed: ${resPublishStory.status}`);
+    }
+
+    // Curate tags (add + remove)
+    const resCurateTags = await fetch(`${baseUrl}/admin/stories/${importedStoryId}/tags`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ add: ['Staff Pick', "Editor's Choice"], remove: ['New Release'] }),
+    });
+    const curateTagsJson = await resCurateTags.json();
+    if (
+      resCurateTags.status !== 200 ||
+      !curateTagsJson.data.story.tags.includes('Staff Pick') ||
+      curateTagsJson.data.story.tags.includes('New Release')
+    ) {
+      throw new Error(`Admin story tag curation failed: ${JSON.stringify(curateTagsJson)}`);
+    }
+
+    // Feature & unfeature story via /admin/stories/:id/featured
+    const resFeature = await fetch(`${baseUrl}/admin/stories/${importedStoryId}/featured`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ featured: true }),
+    });
+    const resCheckFeatured = await fetch(`${baseUrl}/sections/featured`);
+    const featuredSecJson = await resCheckFeatured.json();
+    if (
+      resFeature.status !== 200 ||
+      !featuredSecJson.data.stories.some((s) => s._id === importedStoryId.toString())
+    ) {
+      throw new Error('Admin feature story did not surface in /sections/featured');
+    }
+
+    await fetch(`${baseUrl}/admin/stories/${importedStoryId}/featured`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ featured: false }),
+    });
+
+    // Takedown back to draft
+    const resTakedown = await fetch(`${baseUrl}/admin/stories/${importedStoryId}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ status: 'draft', reason: 'Editorial review' }),
+    });
+    const takedownJson = await resTakedown.json();
+    if (resTakedown.status !== 200 || takedownJson.data.story.status !== 'draft') {
+      throw new Error('Admin story takedown to draft failed');
+    }
+
+    console.log(' [14/14] Admin Story Moderation (drafts list, publish/takedown, tags, featured) verified.');
 
     console.log('\n ALL P-STACK REFACTORS & REGRESSION TESTS PASSED! \n');
   } finally {

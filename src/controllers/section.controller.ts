@@ -3,10 +3,6 @@ import * as storyService from '../services/story.service';
 import asyncHandler from '../utils/asyncHandler';
 import ApiResponse from '../utils/ApiResponse';
 import ApiError from '../utils/ApiError';
-import Story from '../models/story.model';
-import { publishEvent } from '../services/outbox.service';
-import cacheService from '../services/cache.service';
-import { STORY_UPDATED } from '../events/types';
 
 /**
  * GET /api/v1/sections/featured — Editorial featured stories (published only).
@@ -52,22 +48,11 @@ export const toggleStoryFeatured = asyncHandler(async (req: Request, res: Respon
     throw new ApiError(400, 'Featured field must be a boolean');
   }
 
-  const story = await Story.findById(storyId);
-  if (!story) {
-    throw new ApiError(404, 'Story not found');
-  }
-
-  story.featured = featured;
-  story.featuredAt = featured ? new Date() : undefined;
-  story.featuredBy = featured ? req.user!._id.toString() : undefined;
-  await story.save({ validateBeforeSave: false });
-
-  await cacheService.del('feed:featured');
-  await publishEvent(STORY_UPDATED, {
-    storyId: story._id.toString(),
-    title: story.title,
-    status: story.status,
-  });
+  const story = await storyService.setStoryFeatured(
+    storyId!,
+    featured,
+    req.user!._id.toString()
+  );
 
   res.status(200).json(
     new ApiResponse(200, { story }, featured ? 'Story featured successfully' : 'Story unfeatured successfully')

@@ -27,3 +27,30 @@ export const awardBadgeSchema = Joi.object({
   iconName: Joi.string().trim().max(50).default('Award'),
   tier: Joi.string().valid('bronze', 'silver', 'gold', 'elder').default('gold'),
 });
+
+export const adminStoriesQuerySchema = Joi.object({
+  page: Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(20),
+  search: Joi.string().trim().allow('').optional(),
+  status: Joi.string().valid('draft', 'ongoing', 'completed').optional(),
+  featured: Joi.boolean().optional(),
+  tradition: Joi.string().trim().optional(),
+  mainGenre: Joi.string().trim().optional(),
+  author: Joi.string().trim().optional(),
+  sortBy: Joi.string().valid('newest', 'oldest', 'trending', 'most_liked').default('newest'),
+});
+
+export const updateStoryStatusSchema = Joi.object({
+  status: Joi.string().valid('draft', 'ongoing', 'completed').required(),
+  reason: Joi.string().trim().max(300).allow('').optional(),
+});
+
+export const updateStoryTagsSchema = Joi.object({
+  tags: Joi.array().items(Joi.string().trim().min(1).max(50)).optional(),
+  add: Joi.array().items(Joi.string().trim().min(1).max(50)).optional(),
+  remove: Joi.array().items(Joi.string().trim().min(1).max(50)).optional(),
+}).or('tags', 'add', 'remove');
+
+export const toggleStoryFeaturedSchema = Joi.object({
+  featured: Joi.boolean().required(),
+});
