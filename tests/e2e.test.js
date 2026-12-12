@@ -70,9 +70,9 @@ async function runTestSuite() {
   console.log(` Test server running on ${baseUrl}`);
 
   const timestamp = Date.now();
-  const authorEmail = `test_griot_${timestamp}@inkoma.test`;
-  const readerEmail = `test_seeker_${timestamp}@inkoma.test`;
-  const adminEmail = `test_admin_${timestamp}@inkoma.test`;
+  const authorEmail = `test_griot_${timestamp}@example.com`;
+  const readerEmail = `test_seeker_${timestamp}@example.com`;
+  const adminEmail = `test_admin_${timestamp}@example.com`;
 
   let authorUser, readerUser, adminUser, testStory, importedStoryId, autoTaggedStory, largeBodyStory;
 
@@ -453,7 +453,108 @@ async function runTestSuite() {
       throw new Error(`Admin stats returned unexpected payload: ${JSON.stringify(statsJson)}`);
     }
 
-    console.log(' [12/12] Admin RBAC and GET /api/v1/admin/stats verified.');
+    console.log(' [12/13] Admin RBAC and GET /api/v1/admin/stats verified.');
+
+    // 13. Admin User & Storyteller Management (Group 2)
+    const resUsersList = await fetch(`${baseUrl}/admin/users?search=${encodeURIComponent(readerEmail)}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const usersListJson = await resUsersList.json();
+    if (resUsersList.status !== 200 || usersListJson.data.users.length !== 1) {
+      throw new Error(`Admin users list failed: ${JSON.stringify(usersListJson)}`);
+    }
+
+    const resUserDetail = await fetch(`${baseUrl}/admin/users/${authorUser._id}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const userDetailJson = await resUserDetail.json();
+    if (resUserDetail.status !== 200 || userDetailJson.data.stats.stories.total < 1) {
+      throw new Error(`Admin user detail failed: ${JSON.stringify(userDetailJson)}`);
+    }
+
+    // Prevent self-demotion
+    const resSelfDemote = await fetch(`${baseUrl}/admin/users/${adminUser._id}/role`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ role: 'user' }),
+    });
+    if (resSelfDemote.status !== 400) {
+      throw new Error(`Expected 400 on admin self-demotion, got ${resSelfDemote.status}`);
+    }
+
+    // Promote and demote readerUser
+    const resPromote = await fetch(`${baseUrl}/admin/users/${readerUser._id}/role`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ role: 'admin' }),
+    });
+    const resDemote = await fetch(`${baseUrl}/admin/users/${readerUser._id}/role`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ role: 'user' }),
+    });
+    if (resPromote.status !== 200 || resDemote.status !== 200) {
+      throw new Error('Admin role promotion/demotion failed');
+    }
+
+    // Suspend readerUser -> verify JWT & login blocked (403) -> unsuspend -> verify restored
+    const resSuspend = await fetch(`${baseUrl}/admin/users/${readerUser._id}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ isSuspended: true, suspendedReason: 'Policy test', isEmailVerified: true }),
+    });
+    const resSuspendedMe = await fetch(`${baseUrl}/users/me`, {
+      headers: { Authorization: `Bearer ${readerToken}` },
+    });
+    const resSuspendedLogin = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: readerEmail, password: 'Password123!' }),
+    });
+    if (resSuspend.status !== 200 || resSuspendedMe.status !== 403 || resSuspendedLogin.status !== 403) {
+      throw new Error(
+        `Suspension enforcement failed: suspend=${resSuspend.status}, me=${resSuspendedMe.status}, login=${resSuspendedLogin.status}`
+      );
+    }
+
+    const resUnsuspend = await fetch(`${baseUrl}/admin/users/${readerUser._id}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ isSuspended: false }),
+    });
+    const resRestoredMe = await fetch(`${baseUrl}/users/me`, {
+      headers: { Authorization: `Bearer ${readerToken}` },
+    });
+    if (resUnsuspend.status !== 200 || resRestoredMe.status !== 200) {
+      throw new Error('Unsuspension failed to restore access');
+    }
+
+    // Award and revoke badge
+    const resAwardBadge = await fetch(`${baseUrl}/admin/users/${authorUser._id}/badges`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        id: 'verified-griot',
+        name: 'Verified Griot',
+        description: 'Recognized custodian of West African oral traditions.',
+        tier: 'elder',
+      }),
+    });
+    const awardJson = await resAwardBadge.json();
+    if (resAwardBadge.status !== 200 || !awardJson.data.user.badges.some((b) => b.id === 'verified-griot')) {
+      throw new Error('Badge award failed');
+    }
+
+    const resRevokeBadge = await fetch(`${baseUrl}/admin/users/${authorUser._id}/badges/verified-griot`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const revokeJson = await resRevokeBadge.json();
+    if (resRevokeBadge.status !== 200 || revokeJson.data.user.badges.some((b) => b.id === 'verified-griot')) {
+      throw new Error('Badge revoke failed');
+    }
+
+    console.log(' [13/13] Admin User Management (list, detail, role, suspend, badges) verified.');
 
     console.log('\n ALL P-STACK REFACTORS & REGRESSION TESTS PASSED! \n');
   } finally {

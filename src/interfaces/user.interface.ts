@@ -79,6 +79,8 @@ export interface IUser extends Document {
   password: string;
   role: UserRole;
   isEmailVerified: boolean;
+  isSuspended?: boolean;
+  suspendedReason?: string;
   emailVerificationOtp?: string;
   emailVerificationOtpExpires?: Date;
   resetPasswordOtp?: string;

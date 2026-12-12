@@ -33,6 +33,10 @@ export const protect = asyncHandler(
       throw new ApiError(401, 'User belonging to this token no longer exists.');
     }
 
+    if (user.isSuspended) {
+      throw new ApiError(403, 'Your account has been suspended. Please contact support.');
+    }
+
     req.user = user;
     next();
   }

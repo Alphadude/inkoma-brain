@@ -309,6 +309,16 @@ const userSchema = new Schema<IUser>(
       type: Boolean,
       default: false,
     },
+    isSuspended: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    suspendedReason: {
+      type: String,
+      trim: true,
+      maxlength: [300, 'Suspension reason cannot exceed 300 characters'],
+    },
     emailVerificationOtp: {
       type: String,
       select: false,

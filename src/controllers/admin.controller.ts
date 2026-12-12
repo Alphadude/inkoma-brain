@@ -11,3 +11,69 @@ export const getStats = asyncHandler(async (_req: Request, res: Response): Promi
   const stats = await adminService.getPlatformStats();
   res.status(200).json(new ApiResponse(200, stats, 'Platform statistics fetched successfully'));
 });
+
+/**
+ * GET /api/v1/admin/users
+ * Paginated user directory with filters and search (Admin only).
+ */
+export const getUsers = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const result = await adminService.listUsers(req.query as any);
+  res.status(200).json(new ApiResponse(200, result, 'Users fetched successfully'));
+});
+
+/**
+ * GET /api/v1/admin/users/:id
+ * Full user details with activity & story summary (Admin only).
+ */
+export const getUserById = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const detail = await adminService.getUserDetail(req.params['id']!);
+  res.status(200).json(new ApiResponse(200, detail, 'User details fetched successfully'));
+});
+
+/**
+ * PATCH /api/v1/admin/users/:id/role
+ * Promote or demote a user's role (Admin only).
+ */
+export const updateUserRole = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const user = await adminService.updateUserRole(
+    req.params['id']!,
+    req.user!._id.toString(),
+    req.body.role
+  );
+  res.status(200).json(new ApiResponse(200, { user }, 'User role updated successfully'));
+});
+
+/**
+ * PATCH /api/v1/admin/users/:id/status
+ * Suspend/unsuspend or verify a user account (Admin only).
+ */
+export const updateUserStatus = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const user = await adminService.updateUserStatus(
+    req.params['id']!,
+    req.user!._id.toString(),
+    req.body
+  );
+  res.status(200).json(new ApiResponse(200, { user }, 'User account status updated successfully'));
+});
+
+/**
+ * POST /api/v1/admin/users/:id/badges
+ * Award or update a badge on a storyteller profile (Admin only).
+ */
+export const awardBadge = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const user = await adminService.awardUserBadge(
+    req.params['id']!,
+    req.user!._id.toString(),
+    req.body
+  );
+  res.status(200).json(new ApiResponse(200, { user }, 'Badge awarded successfully'));
+});
+
+/**
+ * DELETE /api/v1/admin/users/:id/badges/:badgeId
+ * Revoke a badge from a storyteller profile (Admin only).
+ */
+export const revokeBadge = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  const user = await adminService.revokeUserBadge(req.params['id']!, req.params['badgeId']!);
+  res.status(200).json(new ApiResponse(200, { user }, 'Badge revoked successfully'));
+});

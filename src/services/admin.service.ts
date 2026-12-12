@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 import User from '../models/user.model';
 import Story from '../models/story.model';
 import Comment from '../models/comment.model';
@@ -6,13 +6,18 @@ import Discussion from '../models/discussion.model';
 import Donation from '../models/donation.model';
 import SupportTicket from '../models/ticket.model';
 import Outbox from '../models/outbox.model';
+import ApiError from '../utils/ApiError';
+import { escapeRegex } from '../utils/regex';
 import cacheService from './cache.service';
+import { createNotification } from './notification.service';
+import { UserRole } from '../interfaces/user.interface';
 
 export interface PlatformStatsResult {
   users: {
     total: number;
     verified: number;
     unverified: number;
+    suspended: number;
     admins: number;
     newLast7Days: number;
     newLast30Days: number;
@@ -75,6 +80,7 @@ export const getPlatformStats = async (): Promise<PlatformStatsResult> => {
   const [
     totalUsers,
     verifiedUsers,
+    suspendedUsers,
     adminUsers,
     newUsers7d,
     newUsers30d,
@@ -92,6 +98,7 @@ export const getPlatformStats = async (): Promise<PlatformStatsResult> => {
   ] = await Promise.all([
     User.countDocuments(),
     User.countDocuments({ isEmailVerified: true }),
+    User.countDocuments({ isSuspended: true }),
     User.countDocuments({ role: 'admin' }),
     User.countDocuments({ createdAt: { $gte: sevenDaysAgo } }),
     User.countDocuments({ createdAt: { $gte: thirtyDaysAgo } }),
@@ -166,6 +173,7 @@ export const getPlatformStats = async (): Promise<PlatformStatsResult> => {
       total: totalUsers,
       verified: verifiedUsers,
       unverified: Math.max(0, totalUsers - verifiedUsers),
+      suspended: suspendedUsers,
       admins: adminUsers,
       newLast7Days: newUsers7d,
       newLast30Days: newUsers30d,
@@ -217,6 +225,303 @@ export const getPlatformStats = async (): Promise<PlatformStatsResult> => {
   };
 };
 
+export interface AdminUsersQuery {
+  page?: number;
+  limit?: number;
+  search?: string;
+  role?: UserRole;
+  isEmailVerified?: boolean;
+  isSuspended?: boolean;
+  sortBy?: 'newest' | 'oldest' | 'followers';
+}
+
+/**
+ * Lists users with pagination, search, and account status/role filters.
+ */
+export const listUsers = async (
+  params: AdminUsersQuery
+): Promise<{
+  users: any[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}> => {
+  const page = Math.max(1, Number(params.page) || 1);
+  const limit = Math.max(1, Math.min(100, Number(params.limit) || 20));
+  const skip = (page - 1) * limit;
+
+  const filter: Record<string, any> = {};
+  if (params.role) filter.role = params.role;
+  if (typeof params.isEmailVerified === 'boolean') filter.isEmailVerified = params.isEmailVerified;
+  if (typeof params.isSuspended === 'boolean') {
+    filter.isSuspended = params.isSuspended ? true : { $ne: true };
+  }
+
+  if (params.search && params.search.trim()) {
+    const regex = new RegExp(escapeRegex(params.search.trim()), 'i');
+    filter.$or = [
+      { name: regex },
+      { email: regex },
+      { username: regex },
+      { penName: regex },
+      { traditionSpecialty: regex },
+    ];
+  }
+
+  let sort: Record<string, any> = { createdAt: -1 };
+  if (params.sortBy === 'oldest') {
+    sort = { createdAt: 1 };
+  } else if (params.sortBy === 'followers') {
+    sort = { followersCount: -1, createdAt: -1 };
+  }
+
+  const [users, total] = await Promise.all([
+    User.find(filter)
+      .select('name email username penName avatarUrl country traditionSpecialty role isEmailVerified isSuspended suspendedReason followersCount followingCount badges createdAt updatedAt')
+      .sort(sort)
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    User.countDocuments(filter),
+  ]);
+
+  return {
+    users,
+    total,
+    page,
+    limit,
+    totalPages: Math.ceil(total / limit) || 1,
+  };
+};
+
+/**
+ * Returns full user profile along with authored story and activity summaries.
+ */
+export const getUserDetail = async (userId: string): Promise<any> => {
+  if (!Types.ObjectId.isValid(userId)) {
+    throw new ApiError(400, 'Invalid user ID');
+  }
+
+  const user = await User.findById(userId)
+    .select('-password -emailVerificationOtp -emailVerificationOtpExpires -resetPasswordOtp -resetPasswordOtpExpires')
+    .lean();
+
+  if (!user) {
+    throw new ApiError(404, 'User not found');
+  }
+
+  const [storyStatsAgg, donationsMadeCount, tipsReceivedCount, ticketsCount] = await Promise.all([
+    Story.aggregate([
+      { $match: { author: new Types.ObjectId(userId) } },
+      {
+        $group: {
+          _id: '$status',
+          count: { $sum: 1 },
+          reads: { $sum: { $ifNull: ['$readsCount', 0] } },
+          likes: { $sum: { $ifNull: ['$likesCount', 0] } },
+        },
+      },
+    ]),
+    Donation.countDocuments({ donor: new Types.ObjectId(userId), status: 'success' }),
+    Donation.countDocuments({ author: new Types.ObjectId(userId), status: 'success' }),
+    SupportTicket.countDocuments({ user: new Types.ObjectId(userId) }),
+  ]);
+
+  const byStatus = { draft: 0, ongoing: 0, completed: 0 };
+  let totalReads = 0;
+  let totalLikes = 0;
+
+  for (const row of storyStatsAgg) {
+    if (row._id === 'draft' || row._id === 'ongoing' || row._id === 'completed') {
+      byStatus[row._id as keyof typeof byStatus] = row.count;
+    }
+    totalReads += row.reads || 0;
+    totalLikes += row.likes || 0;
+  }
+
+  return {
+    user,
+    stats: {
+      stories: {
+        total: byStatus.draft + byStatus.ongoing + byStatus.completed,
+        byStatus,
+        totalReads,
+        totalLikes,
+      },
+      donationsMadeCount,
+      tipsReceivedCount,
+      ticketsCount,
+    },
+  };
+};
+
+/**
+ * Promotes or demotes a user's role (prevents self-demotion and removing the last admin).
+ */
+export const updateUserRole = async (
+  targetUserId: string,
+  actorUserId: string,
+  role: UserRole
+): Promise<any> => {
+  if (!Types.ObjectId.isValid(targetUserId)) {
+    throw new ApiError(400, 'Invalid user ID');
+  }
+
+  if (targetUserId === actorUserId && role !== 'admin') {
+    throw new ApiError(400, 'You cannot demote your own admin account');
+  }
+
+  const user = await User.findById(targetUserId);
+  if (!user) {
+    throw new ApiError(404, 'User not found');
+  }
+
+  if (user.role === 'admin' && role !== 'admin') {
+    const adminCount = await User.countDocuments({ role: 'admin' });
+    if (adminCount <= 1) {
+      throw new ApiError(400, 'Cannot demote the last remaining admin');
+    }
+  }
+
+  user.role = role;
+  await user.save({ validateBeforeSave: false });
+  return user;
+};
+
+/**
+ * Suspends/unsuspends a user account or updates email verification status.
+ */
+export const updateUserStatus = async (
+  targetUserId: string,
+  actorUserId: string,
+  payload: {
+    isSuspended?: boolean;
+    suspendedReason?: string;
+    isEmailVerified?: boolean;
+  }
+): Promise<any> => {
+  if (!Types.ObjectId.isValid(targetUserId)) {
+    throw new ApiError(400, 'Invalid user ID');
+  }
+
+  if (targetUserId === actorUserId && payload.isSuspended === true) {
+    throw new ApiError(400, 'You cannot suspend your own admin account');
+  }
+
+  const user = await User.findById(targetUserId);
+  if (!user) {
+    throw new ApiError(404, 'User not found');
+  }
+
+  if (typeof payload.isSuspended === 'boolean') {
+    user.isSuspended = payload.isSuspended;
+    user.suspendedReason = payload.isSuspended
+      ? payload.suspendedReason?.trim() || 'Suspended by administrator'
+      : undefined;
+  }
+
+  if (typeof payload.isEmailVerified === 'boolean') {
+    user.isEmailVerified = payload.isEmailVerified;
+    if (payload.isEmailVerified) {
+      user.emailVerificationOtp = undefined;
+      user.emailVerificationOtpExpires = undefined;
+    }
+  }
+
+  await user.save({ validateBeforeSave: false });
+  return user;
+};
+
+/**
+ * Awards or updates a curated storyteller badge on a user's profile.
+ */
+export const awardUserBadge = async (
+  targetUserId: string,
+  actorUserId: string,
+  badgeInput: {
+    id: string;
+    name: string;
+    description: string;
+    iconName?: string;
+    tier?: string;
+  }
+): Promise<any> => {
+  if (!Types.ObjectId.isValid(targetUserId)) {
+    throw new ApiError(400, 'Invalid user ID');
+  }
+
+  const user = await User.findById(targetUserId);
+  if (!user) {
+    throw new ApiError(404, 'User not found');
+  }
+
+  const badge = {
+    id: badgeInput.id.trim(),
+    name: badgeInput.name.trim(),
+    description: badgeInput.description.trim(),
+    iconName: badgeInput.iconName || 'Award',
+    tier: badgeInput.tier || 'gold',
+    unlockedAt: new Date(),
+  };
+
+  const existingIdx = (user.badges || []).findIndex((b) => b.id === badge.id);
+  if (existingIdx >= 0) {
+    user.badges[existingIdx] = badge;
+  } else {
+    user.badges.push(badge);
+  }
+
+  await user.save({ validateBeforeSave: false });
+
+  try {
+    await createNotification({
+      recipient: user._id,
+      actor: actorUserId,
+      actorName: 'Inkoma Editorial',
+      type: 'system',
+      title: `Badge Unlocked: ${badge.name}`,
+      message: `Congratulations! You have been awarded the "${badge.name}" badge: ${badge.description}`,
+      link: `/profile/${user.username || user._id}`,
+      metadata: { badgeId: badge.id, tier: badge.tier },
+    });
+  } catch {
+    // Non-blocking notification
+  }
+
+  return user;
+};
+
+/**
+ * Revokes a badge from a user's profile.
+ */
+export const revokeUserBadge = async (targetUserId: string, badgeId: string): Promise<any> => {
+  if (!Types.ObjectId.isValid(targetUserId)) {
+    throw new ApiError(400, 'Invalid user ID');
+  }
+
+  const user = await User.findById(targetUserId);
+  if (!user) {
+    throw new ApiError(404, 'User not found');
+  }
+
+  const initialCount = (user.badges || []).length;
+  user.badges = (user.badges || []).filter((b) => b.id !== badgeId);
+
+  if (user.badges.length === initialCount) {
+    throw new ApiError(404, 'Badge not found on this user');
+  }
+
+  await user.save({ validateBeforeSave: false });
+  return user;
+};
+
 export default {
   getPlatformStats,
+  listUsers,
+  getUserDetail,
+  updateUserRole,
+  updateUserStatus,
+  awardUserBadge,
+  revokeUserBadge,
 };

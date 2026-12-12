@@ -148,6 +148,15 @@ export const login = async (data: LoginInput): Promise<AuthResult> => {
     throw new ApiError(401, 'Invalid email or password');
   }
 
+  if (user.isSuspended) {
+    throw new ApiError(
+      403,
+      user.suspendedReason
+        ? `Your account has been suspended: ${user.suspendedReason}`
+        : 'Your account has been suspended. Please contact support.'
+    );
+  }
+
   if (!user.isEmailVerified) {
     throw new ApiError(
       403,
